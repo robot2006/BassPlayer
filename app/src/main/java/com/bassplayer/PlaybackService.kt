@@ -150,6 +150,9 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
     private var settings = PlayerSettings()
     private var sleepEndsAt = 0L
     private var lastPersistAt = 0L
+    private var lastSessionStateAt = 0L
+    private var lastNotificationKey: String? = null
+    private var lastWidgetKey: String? = null
     private var lastHistorySongId = -1L
     private var fadeStartedAt = 0L
     private var fadeDurationMs = 0L
@@ -164,7 +167,11 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
             val current = player ?: return
             val position = currentPosition()
             listener?.onProgress(position, durationMs)
-            updateSessionState(position)
+            val nowMs = System.currentTimeMillis()
+            if (nowMs - lastSessionStateAt >= 1000L) {
+                lastSessionStateAt = nowMs
+                updateSessionState(position)
+            }
             maybeStartCrossfade(position)
             updateFade()
             checkSleepTimer()
@@ -174,7 +181,10 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
                 persistState(position)
             }
             if (current.isPlaying || current.playbackState == Player.STATE_BUFFERING || fadePlayer != null) {
-                mainHandler.postDelayed(this, 250)
+                // 500 ms is plenty for progress; tighten only around a crossfade.
+                val fadeWindow = settings.crossfadeSeconds > 0 &&
+                    durationMs > 0 && durationMs - position <= settings.crossfadeSeconds * 1000L + 2000L
+                mainHandler.postDelayed(this, if (fadePlayer != null || fadeWindow) 100L else 500L)
             }
         }
     }
@@ -966,6 +976,9 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
 
     private fun ensureForeground() {
         if (queue.isEmpty()) return
+        val key = "${currentSong?.id}|$playing|${artBitmap?.generationId}|$isEnglish"
+        if (foregroundStarted && key == lastNotificationKey) return
+        lastNotificationKey = key
         try {
             val notification = notificationHelper.build(currentSong, playing, isEnglish, artBitmap, session) { action, code ->
                 serviceIntent(action, code)
@@ -981,6 +994,7 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
 
     private fun updateNotification() {
         if (!foregroundStarted) return
+        lastNotificationKey = "${currentSong?.id}|$playing|${artBitmap?.generationId}|$isEnglish"
         try {
             val manager = getSystemService(android.app.NotificationManager::class.java)
             manager.notify(
@@ -1019,6 +1033,9 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
     }
 
     private fun updateWidget() {
+        val key = "${currentSong?.id}|$playing"
+        if (key == lastWidgetKey) return
+        lastWidgetKey = key
         persistState(currentPosition())
         BassPlayerWidget.updateAll(this)
     }

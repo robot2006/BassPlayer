@@ -8,7 +8,6 @@ import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
-import java.util.Locale
 
 class SongAdapter(
     private val onClick: (Int) -> Unit,
@@ -52,13 +51,31 @@ class SongAdapter(
         if (previous >= 0) notifyItemChanged(previous)
     }
 
-    class SongHolder(view: View) : RecyclerView.ViewHolder(view) {
+    inner class SongHolder(view: View) : RecyclerView.ViewHolder(view) {
         val root: View = view
         val cover: ImageView = view.findViewById(R.id.songCover)
         val title: TextView = view.findViewById(R.id.songTitle)
         val subtitle: TextView = view.findViewById(R.id.songArtist)
         val duration: TextView = view.findViewById(R.id.songDuration)
         val favorite: ImageButton = view.findViewById(R.id.songFavorite)
+        val green: Int = ContextCompat.getColor(view.context, R.color.green_bright)
+        val subtext: Int = ContextCompat.getColor(view.context, R.color.subtext)
+
+        init {
+            root.setOnClickListener {
+                val pos = bindingAdapterPosition
+                if (pos != RecyclerView.NO_POSITION) onClick(pos)
+            }
+            root.setOnLongClickListener {
+                val pos = bindingAdapterPosition
+                if (pos != RecyclerView.NO_POSITION) onMoreClick(items[pos])
+                true
+            }
+            favorite.setOnClickListener {
+                val pos = bindingAdapterPosition
+                if (pos != RecyclerView.NO_POSITION) onFavoriteClick(items[pos])
+            }
+        }
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): SongHolder {
@@ -82,25 +99,15 @@ class SongAdapter(
         AlbumArtLoader.bind(holder.cover, song, 192)
 
         val isFavorite = favorites.contains(song.id)
-        val context = holder.itemView.context
         holder.favorite.setImageResource(
             if (isFavorite) R.drawable.ic_star_filled else R.drawable.ic_star
         )
-        holder.favorite.setColorFilter(
-            ContextCompat.getColor(
-                context,
-                if (isFavorite) R.color.green_bright else R.color.subtext
-            )
-        )
+        holder.favorite.setColorFilter(if (isFavorite) holder.green else holder.subtext)
         holder.favorite.contentDescription = if (english) {
             if (isFavorite) "Remove from favorites" else "Add to favorites"
         } else {
             if (isFavorite) "Eltávolítás a kedvencekből" else "Hozzáadás a kedvencekhez"
         }
-        holder.favorite.setOnClickListener { onFavoriteClick(song) }
-
-        holder.root.setOnClickListener { onClick(position) }
-        holder.root.setOnLongClickListener { onMoreClick(song); true }
     }
 
     private fun formatTime(ms: Long): String {
@@ -108,10 +115,8 @@ class SongAdapter(
         val hours = totalSeconds / 3600
         val minutes = (totalSeconds % 3600) / 60
         val seconds = totalSeconds % 60
-        return if (hours > 0) {
-            String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
-        } else {
-            String.format(Locale.US, "%d:%02d", minutes, seconds)
-        }
+        val mm = if (minutes < 10) "0$minutes" else minutes.toString()
+        val ss = if (seconds < 10) "0$seconds" else seconds.toString()
+        return if (hours > 0) "$hours:$mm:$ss" else "${minutes}:$ss"
     }
 }

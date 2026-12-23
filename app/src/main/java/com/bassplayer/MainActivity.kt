@@ -83,6 +83,7 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
 
     private val masterSongs = mutableListOf<Song>()
     private val displayedSongs = mutableListOf<Song>()
+    private val searchTextCache = HashMap<Long, String>()
     private var adapter: SongAdapter? = null
 
     private var binder: PlaybackService.LocalBinder? = null
@@ -500,9 +501,9 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
             }
             val matchesFavorite = !favoritesOnly || favorites.contains(song.id)
             val matchesQuery = query.isEmpty() ||
-                song.title.lowercase(Locale.getDefault()).contains(query) ||
-                song.artist.lowercase(Locale.getDefault()).contains(query) ||
-                song.album.lowercase(Locale.getDefault()).contains(query)
+                searchTextCache.getOrPut(song.id) {
+                    (song.title + " " + song.artist + " " + song.album).lowercase(Locale.getDefault())
+                }.contains(query)
             matchesArtist && matchesFavorite && matchesQuery && matchesPlaybackScope(song)
         }
 
@@ -533,25 +534,21 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
         updateFavoritesFilterButton()
     }
 
-    private fun sortSongs(list: List<Song>): List<Song> = when (sortMode) {
-        SortMode.TITLE -> list.sortedWith(
-            compareBy<Song> { it.title.lowercase(Locale.getDefault()) }
-                .thenBy { it.artist.lowercase(Locale.getDefault()) }
-        )
-
-        SortMode.ARTIST -> list.sortedWith(
-            compareBy<Song> { it.artist.lowercase(Locale.getDefault()) }
-                .thenBy { it.title.lowercase(Locale.getDefault()) }
-        )
-
-        SortMode.ALBUM -> list.sortedWith(
-            compareBy<Song> { it.album.lowercase(Locale.getDefault()) }
-                .thenBy { it.title.lowercase(Locale.getDefault()) }
-        )
-
-        SortMode.NEWEST -> list.sortedByDescending { it.dateAdded }
-        SortMode.LONGEST -> list.sortedByDescending { it.durationMs }
-        SortMode.SHORTEST -> list.sortedBy { it.durationMs }
+    private fun sortSongs(list: List<Song>): List<Song> {
+        // Decorate-sort-undecorate: lowercase keys are computed once per song,
+        // not on every comparison.
+        fun byKeys(primary: (Song) -> String, secondary: (Song) -> String): List<Song> =
+            list.map { Triple(primary(it).lowercase(Locale.getDefault()), secondary(it).lowercase(Locale.getDefault()), it) }
+                .sortedWith(compareBy({ it.first }, { it.second }))
+                .map { it.third }
+        return when (sortMode) {
+            SortMode.TITLE -> byKeys({ it.title }, { it.artist })
+            SortMode.ARTIST -> byKeys({ it.artist }, { it.title })
+            SortMode.ALBUM -> byKeys({ it.album }, { it.title })
+            SortMode.NEWEST -> list.sortedByDescending { it.dateAdded }
+            SortMode.LONGEST -> list.sortedByDescending { it.durationMs }
+            SortMode.SHORTEST -> list.sortedBy { it.durationMs }
+        }
     }
 
     private fun updateSummary() {
@@ -1223,17 +1220,22 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
             val newAnalyzer = SpectrumAnalyzer(outputSampleRate()) { spectrum, hz, note ->
                 runOnUiThread {
                     if (generation != analyzerGeneration) return@runOnUiThread
-                    visualizerView.updateSpectrum(spectrum)
+                    if (visualizerView.visibility == View.VISIBLE) {
+                        visualizerView.updateSpectrum(spectrum)
+                    }
                     if (showBassMeter) {
-                        hzText.text = if (hz > 0f) String.format(Locale.US, "%.1f Hz", hz) else "--.-- Hz"
-                        noteText.text = if (hz > 0f) note else if (lastSnapshot?.isPlaying == true) s("Nincs szubfrekvencia", "No sub frequency") else s("Megállítva", "Paused")
+                        val hzLabel = if (hz > 0f) String.format(Locale.US, "%.1f Hz", hz) else "--.-- Hz"
+                        if (hzText.text != hzLabel) hzText.text = hzLabel
+                        val noteLabel = if (hz > 0f) note else if (lastSnapshot?.isPlaying == true) s("Nincs szubfrekvencia", "No sub frequency") else s("Megállítva", "Paused")
+                        if (noteText.text != noteLabel) noteText.text = noteLabel
                         bassHistory.add(hz, spectrum, analyzer?.sampleRate ?: outputSampleRate())
-                        bassHistoryText.text = if (bassHistory.peakHz > 0f) {
+                        val historyLabel = if (bassHistory.peakHz > 0f) {
                             s(
                                 "Domináns ${String.format(Locale.US, "%.1f", bassHistory.dominantHz())} Hz · Csúcs ${String.format(Locale.US, "%.1f", bassHistory.peakHz)} Hz",
                                 "Dominant ${String.format(Locale.US, "%.1f", bassHistory.dominantHz())} Hz · Peak ${String.format(Locale.US, "%.1f", bassHistory.peakHz)} Hz"
                             )
                         } else ""
+                        if (bassHistoryText.text != historyLabel) bassHistoryText.text = historyLabel
                     }
                 }
             }
