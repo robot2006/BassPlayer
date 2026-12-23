@@ -1244,8 +1244,8 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
                         bassHistory.add(hz, spectrum, analyzer?.sampleRate ?: outputSampleRate())
                         bassHistoryText.text = if (bassHistory.peakHz > 0f) {
                             s(
-                                "Csúcs ${String.format(Locale.US, "%.1f", bassHistory.peakHz)} Hz · domináns ${String.format(Locale.US, "%.1f", bassHistory.dominantHz())} Hz",
-                                "Peak ${String.format(Locale.US, "%.1f", bassHistory.peakHz)} Hz · dominant ${String.format(Locale.US, "%.1f", bassHistory.dominantHz())} Hz"
+                                "Domináns ${String.format(Locale.US, "%.1f", bassHistory.dominantHz())} Hz · Csúcs ${String.format(Locale.US, "%.1f", bassHistory.peakHz)} Hz",
+                                "Dominant ${String.format(Locale.US, "%.1f", bassHistory.dominantHz())} Hz · Peak ${String.format(Locale.US, "%.1f", bassHistory.peakHz)} Hz"
                             )
                         } else ""
                     }

@@ -19,8 +19,8 @@ android {
         applicationId = "com.bassplayer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 18
-        versionName = "2.0.2"
+        versionCode = 19
+        versionName = "2.0.3"
     }
 
     signingConfigs {
