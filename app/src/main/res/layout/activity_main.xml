@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -102,7 +103,7 @@
                 android:contentDescription="Csak kedvencek"
                 android:padding="10dp"
                 android:src="@drawable/ic_star"
-                android:tint="@color/text" />
+                app:tint="@color/text" />
 
             <ImageButton
                 android:id="@+id/sortBtn"
@@ -113,7 +114,7 @@
                 android:contentDescription="Rendezés"
                 android:padding="10dp"
                 android:src="@drawable/ic_sort"
-                android:tint="@color/text" />
+                app:tint="@color/text" />
 
             <ImageButton
                 android:id="@+id/filterBtn"
@@ -124,7 +125,7 @@
                 android:contentDescription="Előadó szűrése"
                 android:padding="10dp"
                 android:src="@drawable/ic_filter"
-                android:tint="@color/text" />
+                app:tint="@color/text" />
 
             <ImageButton
                 android:id="@+id/analyzerSettingsBtn"
@@ -135,7 +136,7 @@
                 android:contentDescription="Mérő beállításai"
                 android:padding="10dp"
                 android:src="@drawable/ic_settings"
-                android:tint="@color/text" />
+                app:tint="@color/text" />
         </LinearLayout>
 
         <LinearLayout
@@ -294,7 +295,7 @@
                 android:contentDescription="Következő"
                 android:padding="10dp"
                 android:src="@drawable/ic_next"
-                android:tint="@color/text" />
+                app:tint="@color/text" />
 
             <ImageButton
                 android:id="@+id/playBtn"
@@ -304,7 +305,7 @@
                 android:contentDescription="Lejátszás"
                 android:padding="12dp"
                 android:src="@drawable/ic_play"
-                android:tint="@color/black" />
+                app:tint="@color/black" />
         </LinearLayout>
     </LinearLayout>
 
@@ -335,7 +336,7 @@
                 android:contentDescription="Bezárás"
                 android:padding="9dp"
                 android:src="@drawable/ic_collapse"
-                android:tint="@color/text" />
+                app:tint="@color/text" />
 
             <TextView
                 android:layout_width="0dp"
@@ -357,7 +358,7 @@
                 android:contentDescription="Kedvenc"
                 android:padding="9dp"
                 android:src="@drawable/ic_star"
-                android:tint="@color/text" />
+                app:tint="@color/text" />
         </LinearLayout>
 
         <FrameLayout
@@ -539,7 +540,7 @@
                 android:contentDescription="Shuffle"
                 android:padding="10dp"
                 android:src="@drawable/ic_shuffle"
-                android:tint="@color/subtext" />
+                app:tint="@color/subtext" />
 
             <Space
                 android:layout_width="0dp"
@@ -554,7 +555,7 @@
                 android:contentDescription="Előző"
                 android:padding="10dp"
                 android:src="@drawable/ic_prev"
-                android:tint="@color/text" />
+                app:tint="@color/text" />
 
             <ImageButton
                 android:id="@+id/playBtnExpanded"
@@ -566,7 +567,7 @@
                 android:contentDescription="Lejátszás"
                 android:padding="16dp"
                 android:src="@drawable/ic_play"
-                android:tint="@color/black" />
+                app:tint="@color/black" />
 
             <ImageButton
                 android:id="@+id/nextBtn"
@@ -576,7 +577,7 @@
                 android:contentDescription="Következő"
                 android:padding="10dp"
                 android:src="@drawable/ic_next"
-                android:tint="@color/text" />
+                app:tint="@color/text" />
 
             <Space
                 android:layout_width="0dp"
@@ -591,7 +592,7 @@
                 android:contentDescription="Ismétlés"
                 android:padding="10dp"
                 android:src="@drawable/ic_repeat"
-                android:tint="@color/subtext" />
+                app:tint="@color/subtext" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>
