@@ -87,4 +87,4 @@ val printLintErrors = tasks.register("printLintErrors") {
         }
     }
 }
-tasks.named("lintDebug") { finalizedBy(printLintErrors) }
+tasks.configureEach { if (name.startsWith("lint")) finalizedBy(printLintErrors) }
