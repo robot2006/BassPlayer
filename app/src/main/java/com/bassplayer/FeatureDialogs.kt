@@ -11,6 +11,9 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
+import androidx.recyclerview.widget.ItemTouchHelper
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 
 /**
  * Settings, queue and smart-library dialogs extracted from MainActivity.
@@ -194,72 +197,137 @@ class FeatureDialogs(
             Toast.makeText(activity, s("A lejátszási sor üres.", "The queue is empty."), Toast.LENGTH_SHORT).show()
             return
         }
+
+        val entries = snapshot.order.mapIndexedNotNull { position, queueIndex ->
+            snapshot.queue.getOrNull(queueIndex)?.let { song ->
+                QueueEntry(
+                    queueIndex = queueIndex,
+                    song = song,
+                    isCurrent = position == snapshot.orderPosition,
+                    isPast = position < snapshot.orderPosition
+                )
+            }
+        }
+        val lockedThrough = snapshot.orderPosition
+        var dragChanged = false
+        lateinit var adapter: QueueAdapter
+        lateinit var touchHelper: ItemTouchHelper
+
+        val hint = TextView(activity).apply {
+            text = s(
+                "Húzd a pontozott fogantyúval, vagy nyomd hosszan a számot.",
+                "Drag by the dotted handle, or long-press a track."
+            )
+            textSize = 12f
+            setTextColor(ContextCompat.getColor(activity, R.color.subtext))
+            setPadding(dp(16), dp(4), dp(16), dp(8))
+        }
+        val list = RecyclerView(activity).apply {
+            layoutManager = LinearLayoutManager(activity)
+            setHasFixedSize(true)
+            itemAnimator = null
+            overScrollMode = RecyclerView.OVER_SCROLL_NEVER
+            setPadding(dp(8), 0, dp(8), dp(8))
+            clipToPadding = false
+        }
         val panel = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(8), dp(16), dp(12))
+            addView(hint)
+            addView(list, LinearLayout.LayoutParams(-1, dp(480)))
         }
-        val scroll = ScrollView(activity).apply { addView(panel) }
         val dialog = AlertDialog.Builder(activity)
             .setTitle(s("Következő számok", "Up next"))
-            .setView(scroll)
+            .setView(panel)
             .setNegativeButton(s("Bezárás", "Close"), null)
             .create()
 
-        fun render() {
-            panel.removeAllViews()
-            val current = binder()?.snapshot() ?: return
-            current.order.forEachIndexed { position, queueIndex ->
-                val song = current.queue.getOrNull(queueIndex) ?: return@forEachIndexed
-                val isCurrent = position == current.orderPosition
-                val row = LinearLayout(activity).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = android.view.Gravity.CENTER_VERTICAL
-                    setPadding(dp(10), dp(8), dp(6), dp(8))
-                    background = android.graphics.drawable.GradientDrawable().apply {
-                        cornerRadius = dp(14).toFloat()
-                        setColor(ContextCompat.getColor(activity, if (isCurrent) R.color.card else R.color.bg))
-                    }
+        adapter = QueueAdapter(
+            entries = entries,
+            english = isEnglish(),
+            onPlay = { position ->
+                binder()?.playQueuePosition(position)
+                dialog.dismiss()
+            },
+            onRemove = { position ->
+                if (position > lockedThrough) {
+                    adapter.removeAt(position)
+                    binder()?.removeQueueItem(position)
                 }
-                val label = TextView(activity).apply {
-                    text = (if (isCurrent) "▶ " else "${position - current.orderPosition}. ") +
-                        "${song.title}\n${song.artist}"
-                    textSize = 14f
-                    setTextColor(ContextCompat.getColor(activity, if (isCurrent) R.color.green_bright else R.color.text))
-                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-                    setOnClickListener {
-                        if (position > current.orderPosition) {
-                            binder()?.playQueuePosition(position)
-                            dialog.dismiss()
-                        }
-                    }
-                }
-                row.addView(label)
-                if (position > current.orderPosition) {
-                    row.addView(smallButton("↑") {
-                        binder()?.moveQueueItem(position, position - 1)
-                        panel.postDelayed({ render() }, 80)
-                    })
-                    row.addView(smallButton("↓") {
-                        binder()?.moveQueueItem(position, position + 1)
-                        panel.postDelayed({ render() }, 80)
-                    })
-                    row.addView(smallButton("×") {
-                        binder()?.removeQueueItem(position)
-                        panel.postDelayed({ render() }, 80)
-                    })
-                }
-                panel.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
-            }
-        }
-        render()
-        dialog.show(); style(dialog)
-    }
+            },
+            onStartDrag = { holder -> touchHelper.startDrag(holder) }
+        )
+        list.adapter = adapter
 
-    private fun smallButton(label: String, action: () -> Unit) = Button(activity).apply {
-        text = label
-        minWidth = dp(42); minimumWidth = dp(42)
-        setPadding(0, 0, 0, 0)
-        setOnClickListener { action() }
+        touchHelper = ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(
+            ItemTouchHelper.UP or ItemTouchHelper.DOWN,
+            0
+        ) {
+            override fun isLongPressDragEnabled(): Boolean = true
+            override fun isItemViewSwipeEnabled(): Boolean = false
+
+            override fun getMovementFlags(
+                recyclerView: RecyclerView,
+                viewHolder: RecyclerView.ViewHolder
+            ): Int {
+                val position = viewHolder.bindingAdapterPosition
+                return if (position == RecyclerView.NO_POSITION || position <= lockedThrough) {
+                    0
+                } else {
+                    makeMovementFlags(ItemTouchHelper.UP or ItemTouchHelper.DOWN, 0)
+                }
+            }
+
+            override fun canDropOver(
+                recyclerView: RecyclerView,
+                current: RecyclerView.ViewHolder,
+                target: RecyclerView.ViewHolder
+            ): Boolean = target.bindingAdapterPosition > lockedThrough
+
+            override fun onMove(
+                recyclerView: RecyclerView,
+                viewHolder: RecyclerView.ViewHolder,
+                target: RecyclerView.ViewHolder
+            ): Boolean {
+                val from = viewHolder.bindingAdapterPosition
+                val to = target.bindingAdapterPosition
+                if (from == RecyclerView.NO_POSITION || to == RecyclerView.NO_POSITION) return false
+                if (from <= lockedThrough || to <= lockedThrough) return false
+                // UI-only during the gesture: no service, player or persistence work here.
+                adapter.move(from, to)
+                dragChanged = true
+                return true
+            }
+
+            override fun onSwiped(viewHolder: RecyclerView.ViewHolder, direction: Int) = Unit
+
+            override fun onSelectedChanged(viewHolder: RecyclerView.ViewHolder?, actionState: Int) {
+                super.onSelectedChanged(viewHolder, actionState)
+                if (actionState == ItemTouchHelper.ACTION_STATE_DRAG) {
+                    viewHolder?.itemView?.apply {
+                        alpha = 0.92f
+                        elevation = dp(8).toFloat()
+                    }
+                }
+            }
+
+            override fun clearView(recyclerView: RecyclerView, viewHolder: RecyclerView.ViewHolder) {
+                super.clearView(recyclerView, viewHolder)
+                viewHolder.itemView.alpha = 1f
+                viewHolder.itemView.elevation = 0f
+                if (dragChanged) {
+                    dragChanged = false
+                    // One efficient sync after the gesture, current track untouched.
+                    binder()?.reorderQueue(adapter.currentOrder())
+                }
+            }
+        })
+        touchHelper.attachToRecyclerView(list)
+
+        dialog.show(); style(dialog)
+        // Start at the current track without building every row up front.
+        if (lockedThrough > 0) {
+            list.post { list.scrollToPosition(lockedThrough.coerceAtMost(entries.lastIndex)) }
+        }
     }
 
     fun showSmartPlaylists() {

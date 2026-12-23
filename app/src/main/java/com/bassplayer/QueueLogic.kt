@@ -62,4 +62,19 @@ object QueueLogic {
         if (position !in order.indices || position <= lockedThroughPosition) return order
         return order.filterIndexed { index, _ -> index != position }
     }
+
+    /**
+     * A drag reorder is valid only as a permutation of the existing order and
+     * only when the already played/current prefix stays exactly in place.
+     */
+    fun isValidReorder(
+        order: List<Int>,
+        newOrder: List<Int>,
+        lockedThroughPosition: Int
+    ): Boolean {
+        if (order.size != newOrder.size) return false
+        if (order.toSet() != newOrder.toSet()) return false
+        val lockedCount = (lockedThroughPosition + 1).coerceIn(0, order.size)
+        return order.take(lockedCount) == newOrder.take(lockedCount)
+    }
 }

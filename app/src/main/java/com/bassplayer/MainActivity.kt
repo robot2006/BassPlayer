@@ -973,7 +973,7 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
         if (::playbackScopeBtn.isInitialized) updatePlaybackScopeButton()
         if (::playlistsBtn.isInitialized) playlistsBtn.text = s("Lejátszási listák", "Playlists")
         if (::queueBtn.isInitialized) queueBtn.text = s("Sor", "Queue")
-        if (::shufflePlayBtn.isInitialized) shufflePlayBtn.text = s("🔀  Véletlen lejátszás", "🔀  Shuffle play")
+        if (::shufflePlayBtn.isInitialized) shufflePlayBtn.text = s("Véletlen lejátszás", "Shuffle play")
         updateAnalyzerVisibility()
     }
 

@@ -79,7 +79,7 @@ class SongAdapter(
         }
         holder.duration.text = formatTime(song.durationMs)
         holder.root.isActivated = song.id == selectedId
-        AlbumArtLoader.bind(holder.cover, song, 320)
+        AlbumArtLoader.bind(holder.cover, song, 192)
 
         val isFavorite = favorites.contains(song.id)
         val context = holder.itemView.context
