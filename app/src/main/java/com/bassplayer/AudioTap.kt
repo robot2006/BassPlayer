@@ -16,7 +16,7 @@ object AudioTap {
     @Volatile var sink: Sink? = null
 }
 
-@UnstableApi
+@OptIn(UnstableApi::class)
 class MonoTapSink(private val target: () -> AudioTap.Sink?) : TeeAudioProcessor.AudioBufferSink {
     private var sampleRate = 48000
     private var channels = 2

@@ -32,7 +32,7 @@ import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import kotlin.math.cos
 import kotlin.math.sin
 
-@UnstableApi
+@OptIn(UnstableApi::class)
 class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusChangeListener {
 
     interface Listener {
