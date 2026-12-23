@@ -17,7 +17,7 @@ data class PlayerSettings(
     val subBoost: Int = 0,
     val normalization: Boolean = false,
     val crossfadeSeconds: Int = 0,
-    val smartShuffle: Boolean = true,
+    val smartShuffle: Boolean = false,
     val reshuffleEachRound: Boolean = true,
     val sleepTimerMinutes: Int = 0
 )
@@ -31,7 +31,7 @@ class SettingsStore(private val prefs: SharedPreferences) {
             subBoost = prefs.getInt("sub_boost", preset.subBoost).coerceIn(0, 1000),
             normalization = prefs.getBoolean("loudness_normalization", false),
             crossfadeSeconds = prefs.getInt("crossfade_seconds", 0).coerceIn(0, 12),
-            smartShuffle = prefs.getBoolean("smart_shuffle", true),
+            smartShuffle = prefs.getBoolean("smart_shuffle", false),
             reshuffleEachRound = prefs.getBoolean("reshuffle_each_round", true),
             sleepTimerMinutes = prefs.getInt("sleep_timer_minutes", 0).coerceIn(0, 180)
         )

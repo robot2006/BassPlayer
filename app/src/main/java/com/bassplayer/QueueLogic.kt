@@ -40,15 +40,13 @@ object SmartShuffle {
 
     fun reshuffled(artists: List<String>, previousLastIndex: Int, smart: Boolean, random: Random = Random.Default): List<Int> {
         if (artists.size <= 1) return artists.indices.toList()
-        var candidate = order(artists, artists.indices.random(random), smart, random)
-        repeat(12) {
-            if (candidate.first() != previousLastIndex &&
-                (!smart || ArtistNames.primary(artists[candidate.first()]) != ArtistNames.primary(artists[previousLastIndex]))) {
-                return candidate
-            }
-            candidate = order(artists, artists.indices.random(random), smart, random)
-        }
-        return candidate
+        // Guarantee: a new round never starts with the track that just ended.
+        val starters = artists.indices.filter { it != previousLastIndex }
+        val preferred = if (smart && previousLastIndex in artists.indices) {
+            starters.filter { ArtistNames.primary(artists[it]) != ArtistNames.primary(artists[previousLastIndex]) }
+        } else starters
+        val start = (preferred.ifEmpty { starters }).random(random)
+        return order(artists, start, smart, random)
     }
 }
 

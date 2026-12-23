@@ -19,8 +19,8 @@ android {
         applicationId = "com.bassplayer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 18
-        versionName = "2.0.2"
+        versionCode = 19
+        versionName = "2.0.3"
     }
 
     signingConfigs {
@@ -72,4 +72,6 @@ dependencies {
     testImplementation("org.json:json:20240303")
     testImplementation("org.mockito:mockito-core:5.11.0")
 }
+
+
 

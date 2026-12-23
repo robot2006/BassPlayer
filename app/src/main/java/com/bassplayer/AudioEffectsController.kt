@@ -42,11 +42,16 @@ class AudioEffectsController {
         apply(newSettings, normalizationGainDb)
     }
 
+    /**
+     * Normalization is independent of the EQ preset: with EQ Off the
+     * equalizer stays disabled, but the loudness gain still applies.
+     */
     fun apply(newSettings: PlayerSettings, gainDb: Float = normalizationGainDb) {
         settings = newSettings
         normalizationGainDb = gainDb.coerceIn(-12f, 8f)
         applyEqualizer()
-        applyBassAndLoudness()
+        applyBassBoost()
+        applyLoudness()
         applyLimiter()
     }
 
@@ -77,21 +82,22 @@ class AudioEffectsController {
         } catch (_: Exception) { }
     }
 
-    private fun applyBassAndLoudness() {
+    private fun applyBassBoost() {
         val hasLimiter = dynamics != null
         val safeSubBoost = if (hasLimiter) settings.subBoost else minOf(settings.subBoost, 550)
         try {
             bassBoost?.setStrength(safeSubBoost.coerceIn(0, 1000).toShort())
             bassBoost?.enabled = safeSubBoost > 0
         } catch (_: Exception) { }
+    }
+
+    private fun applyLoudness() {
         try {
-            val positiveNormalizationMb = if (settings.normalization && normalizationGainDb > 0f) {
+            val positiveMb = if (settings.normalization && normalizationGainDb > 0f) {
                 (normalizationGainDb * 100f).toInt()
             } else 0
-            // LoudnessEnhancer is the safe positive-gain path; the limiter
-            // below catches peaks. Cap total enhancement at +8 dB.
-            loudness?.setTargetGain(positiveNormalizationMb.coerceIn(0, 800))
-            loudness?.enabled = positiveNormalizationMb > 0
+            loudness?.setTargetGain(positiveMb.coerceIn(0, 800))
+            loudness?.enabled = positiveMb > 0
         } catch (_: Exception) { }
     }
 

@@ -14,6 +14,8 @@ object AudioTap {
     }
 
     @Volatile var sink: Sink? = null
+    /** Loudness measurement sink, independent of the Hz meter sink. */
+    @Volatile var loudnessSink: Sink? = null
 }
 
 @UnstableApi
@@ -30,7 +32,9 @@ class MonoTapSink(private val target: () -> AudioTap.Sink?) : TeeAudioProcessor.
     }
 
     override fun handleBuffer(buffer: ByteBuffer) {
-        val sink = target() ?: return
+        val sink = target()
+        val loudnessSink = AudioTap.loudnessSink
+        if (sink == null && loudnessSink == null) return
         val bytesPerSample = when (encoding) {
             C.ENCODING_PCM_8BIT -> 1
             C.ENCODING_PCM_16BIT -> 2
@@ -65,9 +69,14 @@ class MonoTapSink(private val target: () -> AudioTap.Sink?) : TeeAudioProcessor.
             mono[f] = sum / channels
         }
         try {
-            sink.pushSamples(mono, frames, sampleRate)
+            sink?.pushSamples(mono, frames, sampleRate)
         } catch (_: Exception) {
-            // Analysis must never interrupt the audio output.
+            // The Hz meter must never interrupt the audio output.
+        }
+        try {
+            loudnessSink?.pushSamples(mono, frames, sampleRate)
+        } catch (_: Exception) {
+            // Loudness measurement must never interrupt the audio output.
         }
     }
 }

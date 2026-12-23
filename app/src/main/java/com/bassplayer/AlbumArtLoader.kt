@@ -16,12 +16,12 @@ import java.util.concurrent.Executors
 
 object AlbumArtLoader {
 
-    private const val CACHE_BYTES = 48 * 1024 * 1024
+    private const val CACHE_BYTES = 24 * 1024 * 1024
 
     private val cache = object : LruCache<String, Bitmap>(CACHE_BYTES) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
-    private val executor = Executors.newFixedThreadPool(3)
+    private val executor = Executors.newFixedThreadPool(2)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val inFlight = mutableMapOf<String, MutableList<(Bitmap?) -> Unit>>()
 
@@ -61,6 +61,11 @@ object AlbumArtLoader {
         preserveAspectRatio: Boolean = false
     ) {
         imageView.tag = song.id
+        peek(song, size)?.let { bitmap ->
+            showBitmap(imageView, bitmap, preserveAspectRatio)
+            callback?.invoke()
+            return
+        }
         showPlaceholder(imageView)
         load(imageView.context, song, size) { bitmap ->
             if (imageView.tag == song.id) showBitmap(imageView, bitmap, preserveAspectRatio)

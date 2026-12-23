@@ -55,8 +55,7 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
         val order: List<Int> = emptyList(),
         val orderPosition: Int = -1,
         val settings: PlayerSettings = PlayerSettings(),
-        val sleepRemainingMs: Long = 0L,
-        val analysis: TrackAnalysis? = null
+        val sleepRemainingMs: Long = 0L
     )
 
     inner class LocalBinder : android.os.Binder() {
@@ -109,7 +108,20 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
     private val settingsStore by lazy { SettingsStore(prefs) }
     private val stateStore by lazy { PlaybackStateStore(prefs) }
     private val historyStore by lazy { PlayHistoryStore(prefs) }
-    private val analysisCache by lazy { AnalysisCache(prefs) }
+    private val loudnessCache by lazy { LoudnessGainCache(prefs) }
+    private var normalizationGainDb = 0f
+    private val loudnessMeter = LoudnessMeter { songId, gainDb ->
+        loudnessCache.put(songId, gainDb)
+        mainHandler.post {
+            if (currentSong?.id == songId) {
+                normalizationGainDb = gainDb
+                if (settings.normalization) {
+                    effects.apply(settings, gainDb)
+                    applyVolume()
+                }
+            }
+        }
+    }
     private val notificationHelper by lazy { PlaybackNotification(this) }
     private val effects = AudioEffectsController()
     private val isEnglish: Boolean
@@ -136,9 +148,11 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
     private var shuffleEnabled = false
     private var repeatMode = REPEAT_OFF
     private var settings = PlayerSettings()
-    private var currentAnalysis: TrackAnalysis? = null
     private var sleepEndsAt = 0L
     private var lastPersistAt = 0L
+    private var lastSessionStateAt = 0L
+    private var lastNotificationKey: String? = null
+    private var lastWidgetKey: String? = null
     private var lastHistorySongId = -1L
     private var fadeStartedAt = 0L
     private var fadeDurationMs = 0L
@@ -153,7 +167,11 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
             val current = player ?: return
             val position = currentPosition()
             listener?.onProgress(position, durationMs)
-            updateSessionState(position)
+            val nowMs = System.currentTimeMillis()
+            if (nowMs - lastSessionStateAt >= 1000L) {
+                lastSessionStateAt = nowMs
+                updateSessionState(position)
+            }
             maybeStartCrossfade(position)
             updateFade()
             checkSleepTimer()
@@ -163,7 +181,10 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
                 persistState(position)
             }
             if (current.isPlaying || current.playbackState == Player.STATE_BUFFERING || fadePlayer != null) {
-                mainHandler.postDelayed(this, 250)
+                // 500 ms is plenty for progress; tighten only around a crossfade.
+                val fadeWindow = settings.crossfadeSeconds > 0 &&
+                    durationMs > 0 && durationMs - position <= settings.crossfadeSeconds * 1000L + 2000L
+                mainHandler.postDelayed(this, if (fadePlayer != null || fadeWindow) 100L else 500L)
             }
         }
     }
@@ -194,6 +215,21 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
             val newOrderPosition = playerOrderOffset + current.currentMediaItemIndex
             if (newOrderPosition in order.indices) orderPosition = newOrderPosition
             onSongChanged()
+        }
+        @SuppressLint("UnsafeOptInUsageError")
+        override fun onMetadata(metadata: androidx.media3.common.Metadata) {
+            val song = currentSong ?: return
+            if (loudnessCache.get(song.id) != null) return
+            val text = buildString {
+                for (i in 0 until metadata.length()) append(metadata.get(i).toString()).append(' ')
+            }
+            val gain = LoudnessMath.parseReplayGainDb(text) ?: return
+            loudnessCache.put(song.id, gain)
+            normalizationGainDb = gain
+            if (settings.normalization) {
+                effects.apply(settings, gain)
+                applyVolume()
+            }
         }
         override fun onPlayerError(error: PlaybackException) {
             android.util.Log.e("BassPlayer", "player error ${error.errorCodeName}", error)
@@ -537,10 +573,9 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
         val oldSleep = settings.sleepTimerMinutes
         settings = newSettings
         settingsStore.save(newSettings)
-        effects.apply(settings, currentAnalysis?.normalizationGainDb() ?: 0f)
+        effects.apply(settings, normalizationGainDb)
         applyVolume()
         if (newSettings.sleepTimerMinutes != oldSleep) setSleepTimer(newSettings.sleepTimerMinutes)
-        if (settings.normalization) currentSong?.let { analyzeForNormalization(it) }
         notifyState()
     }
 
@@ -572,8 +607,7 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
             order = order,
             orderPosition = orderPosition,
             settings = settings,
-            sleepRemainingMs = if (sleepEndsAt > 0) (sleepEndsAt - System.currentTimeMillis()).coerceAtLeast(0L) else 0L,
-            analysis = currentAnalysis
+            sleepRemainingMs = if (sleepEndsAt > 0) (sleepEndsAt - System.currentTimeMillis()).coerceAtLeast(0L) else 0L
         )
     }
 
@@ -583,7 +617,6 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
         prepared = false; playing = false; wantsPlay = autoplay
         durationMs = song.durationMs
         artBitmap = AlbumArtLoader.peek(song, 512)
-        currentAnalysis = analysisCache.get(song.id)
         ensureForeground(); updateMetadata(); notifyState(); startArtworkLoad(song)
         try {
             val exo = buildPlayer()
@@ -653,7 +686,6 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
         durationMs = song.durationMs
         artBitmap = AlbumArtLoader.peek(song, 512)
         prepared = player?.playbackState == Player.STATE_READY
-        currentAnalysis = analysisCache.get(song.id)
         if (recordHistory && lastHistorySongId != song.id) {
             lastHistorySongId = song.id
             historyStore.record(song.id)
@@ -662,32 +694,11 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
         updateMetadata(); updateSessionState(); ensureForeground(); notifyState()
         persistState(currentPosition())
         updateWidget()
-        analyzeForNormalization(song)
-        // Warm the next track analysis so normalization and smart lists are ready.
-        order.getOrNull(orderPosition + 1)?.let { nextIndex ->
-            queue.getOrNull(nextIndex)?.let { next ->
-                if (analysisCache.get(next.id) == null) TrackAnalyzer.analyzeAsync(this, next) { }
-            }
-        }
-    }
-
-    private fun analyzeForNormalization(song: Song) {
-        val cached = analysisCache.get(song.id)
-        if (cached != null) {
-            currentAnalysis = cached
-            effects.apply(settings, if (settings.normalization) cached.normalizationGainDb() else 0f)
-            applyVolume()
-            return
-        }
-        TrackAnalyzer.analyzeAsync(this, song) { analysis ->
-            mainHandler.post {
-                if (currentSong?.id == song.id && analysis != null) {
-                    currentAnalysis = analysis
-                    effects.apply(settings, if (settings.normalization) analysis.normalizationGainDb() else 0f)
-                    applyVolume(); notifyState()
-                }
-            }
-        }
+        normalizationGainDb = loudnessCache.get(song.id) ?: 0f
+        loudnessMeter.start(song.id)
+        AudioTap.loudnessSink = AudioTap.Sink(loudnessMeter::pushSamples)
+        effects.apply(settings, normalizationGainDb)
+        applyVolume()
     }
 
     private fun handleEnded() {
@@ -840,7 +851,7 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
         effects.release()
         playing = false; prepared = false; wantsPlay = false
         durationMs = 0L; queue = emptyList(); order = emptyList(); orderPosition = -1
-        artBitmap = null; currentAnalysis = null
+        artBitmap = null
         session?.isActive = false
         notifyState(); updateWidget()
         if (foregroundStarted) {
@@ -867,7 +878,7 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
         val sessionId = try { player?.audioSessionId ?: 0 } catch (_: Exception) { 0 }
         if (sessionId != 0) {
             effects.attach(sessionId, settings)
-            effects.apply(settings, if (settings.normalization) currentAnalysis?.normalizationGainDb() ?: 0f else 0f)
+            effects.apply(settings, normalizationGainDb)
         }
     }
 
@@ -966,6 +977,9 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
 
     private fun ensureForeground() {
         if (queue.isEmpty()) return
+        val key = "${currentSong?.id}|$playing|${artBitmap?.generationId}|$isEnglish"
+        if (foregroundStarted && key == lastNotificationKey) return
+        lastNotificationKey = key
         try {
             val notification = notificationHelper.build(currentSong, playing, isEnglish, artBitmap, session) { action, code ->
                 serviceIntent(action, code)
@@ -981,6 +995,7 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
 
     private fun updateNotification() {
         if (!foregroundStarted) return
+        lastNotificationKey = "${currentSong?.id}|$playing|${artBitmap?.generationId}|$isEnglish"
         try {
             val manager = getSystemService(android.app.NotificationManager::class.java)
             manager.notify(
@@ -1019,6 +1034,9 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
     }
 
     private fun updateWidget() {
+        val key = "${currentSong?.id}|$playing"
+        if (key == lastWidgetKey) return
+        lastWidgetKey = key
         persistState(currentPosition())
         BassPlayerWidget.updateAll(this)
     }

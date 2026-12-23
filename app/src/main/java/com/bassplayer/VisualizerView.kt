@@ -40,17 +40,26 @@ class VisualizerView @JvmOverloads constructor(
     private val barPath = Path()
     private val cornerRadii = FloatArray(8)
 
-    private var spectrum = FloatArray(0)
+    private val barNorms = FloatArray(BAR_COUNT)
+    private var hasData = false
     private var gradient: LinearGradient? = null
     private var gradientHeight = 0
 
     fun updateSpectrum(values: FloatArray) {
-        spectrum = values
+        if (values.isEmpty()) return
+        for (i in 0 until BAR_COUNT) {
+            val fraction = i.toFloat() / BAR_COUNT
+            val logIndex = (fraction.pow(2.1f) * (values.size * 0.45f)).toInt() + 1
+            val db = values[logIndex.coerceIn(0, values.size - 1)]
+            barNorms[i] = ((db + 90f) / 75f).coerceIn(0f, 1f)
+        }
+        hasData = true
         invalidate()
     }
 
     fun reset() {
-        spectrum = FloatArray(0)
+        barNorms.fill(0f)
+        hasData = false
         invalidate()
     }
 
@@ -86,8 +95,7 @@ class VisualizerView @JvmOverloads constructor(
         if (barWidth <= 0f) return
 
         val usableHeight = (h - bottomPad).coerceAtLeast(1f)
-        val data = spectrum
-        if (data.isEmpty()) return
+        if (!hasData) return
 
         cornerRadii[0] = radius
         cornerRadii[1] = radius
@@ -99,11 +107,7 @@ class VisualizerView @JvmOverloads constructor(
         cornerRadii[7] = 0f
 
         for (i in 0 until BAR_COUNT) {
-            val fraction = i.toFloat() / BAR_COUNT
-            val logIndex = (fraction.pow(2.1f) * (data.size * 0.45f)).toInt() + 1
-            val db = data[logIndex.coerceIn(0, data.size - 1)]
-            val norm = ((db + 90f) / 75f).coerceIn(0f, 1f)
-            val barHeight = norm * usableHeight
+            val barHeight = barNorms[i] * usableHeight
             if (barHeight < 1f) continue
 
             val x = i * (barWidth + gap)

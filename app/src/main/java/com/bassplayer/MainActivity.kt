@@ -73,7 +73,7 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
     private lateinit var visualizerView: VisualizerView
     private lateinit var hzText: TextView
     private lateinit var noteText: TextView
-    private lateinit var analysisText: TextView
+    private lateinit var genreText: TextView
     private lateinit var bassHistoryText: TextView
     private lateinit var queueBtn: TextView
     private val bassHistory = BassHistory()
@@ -83,6 +83,7 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
 
     private val masterSongs = mutableListOf<Song>()
     private val displayedSongs = mutableListOf<Song>()
+    private val searchTextCache = HashMap<Long, String>()
     private var adapter: SongAdapter? = null
 
     private var binder: PlaybackService.LocalBinder? = null
@@ -115,13 +116,6 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
             songs = { masterSongs.toList() },
             favorites = { favorites.toSet() },
             onPlaySongs = { selected -> if (selected.isNotEmpty()) binder?.playQueue(selected, 0) },
-            onAnalyzeLibrary = {
-                TrackAnalyzer.analyzeLibraryAsync(this, masterSongs.toList()) { done, total ->
-                    if (done == total) runOnUiThread {
-                        Toast.makeText(this, s("Könyvtár elemzése kész: $total szám.", "Library analysis complete: $total songs."), Toast.LENGTH_LONG).show()
-                    }
-                }
-            },
             onExportPlaylist = { playlist -> exportPlaylist(playlist) },
             onImportPlaylist = { importPlaylistLauncher.launch(arrayOf("audio/x-mpegurl", "application/vnd.apple.mpegurl", "text/plain", "*/*")) },
             onExportBackup = { exportBackupLauncher.launch("bassplayer-backup.json") },
@@ -432,7 +426,7 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
         visualizerView = findViewById(R.id.visualizerView)
         hzText = findViewById(R.id.hzText)
         noteText = findViewById(R.id.noteText)
-        analysisText = findViewById(R.id.analysisText)
+        genreText = findViewById(R.id.genreText)
         bassHistoryText = findViewById(R.id.bassHistoryText)
         queueBtn = findViewById(R.id.queueBtn)
         queueBtn.setOnClickListener { featureDialogs.showQueue() }
@@ -507,9 +501,9 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
             }
             val matchesFavorite = !favoritesOnly || favorites.contains(song.id)
             val matchesQuery = query.isEmpty() ||
-                song.title.lowercase(Locale.getDefault()).contains(query) ||
-                song.artist.lowercase(Locale.getDefault()).contains(query) ||
-                song.album.lowercase(Locale.getDefault()).contains(query)
+                searchTextCache.getOrPut(song.id) {
+                    (song.title + " " + song.artist + " " + song.album).lowercase(Locale.getDefault())
+                }.contains(query)
             matchesArtist && matchesFavorite && matchesQuery && matchesPlaybackScope(song)
         }
 
@@ -540,25 +534,21 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
         updateFavoritesFilterButton()
     }
 
-    private fun sortSongs(list: List<Song>): List<Song> = when (sortMode) {
-        SortMode.TITLE -> list.sortedWith(
-            compareBy<Song> { it.title.lowercase(Locale.getDefault()) }
-                .thenBy { it.artist.lowercase(Locale.getDefault()) }
-        )
-
-        SortMode.ARTIST -> list.sortedWith(
-            compareBy<Song> { it.artist.lowercase(Locale.getDefault()) }
-                .thenBy { it.title.lowercase(Locale.getDefault()) }
-        )
-
-        SortMode.ALBUM -> list.sortedWith(
-            compareBy<Song> { it.album.lowercase(Locale.getDefault()) }
-                .thenBy { it.title.lowercase(Locale.getDefault()) }
-        )
-
-        SortMode.NEWEST -> list.sortedByDescending { it.dateAdded }
-        SortMode.LONGEST -> list.sortedByDescending { it.durationMs }
-        SortMode.SHORTEST -> list.sortedBy { it.durationMs }
+    private fun sortSongs(list: List<Song>): List<Song> {
+        // Decorate-sort-undecorate: lowercase keys are computed once per song,
+        // not on every comparison.
+        fun byKeys(primary: (Song) -> String, secondary: (Song) -> String): List<Song> =
+            list.map { Triple(primary(it).lowercase(Locale.getDefault()), secondary(it).lowercase(Locale.getDefault()), it) }
+                .sortedWith(compareBy({ it.first }, { it.second }))
+                .map { it.third }
+        return when (sortMode) {
+            SortMode.TITLE -> byKeys({ it.title }, { it.artist })
+            SortMode.ARTIST -> byKeys({ it.artist }, { it.title })
+            SortMode.ALBUM -> byKeys({ it.album }, { it.title })
+            SortMode.NEWEST -> list.sortedByDescending { it.dateAdded }
+            SortMode.LONGEST -> list.sortedByDescending { it.durationMs }
+            SortMode.SHORTEST -> list.sortedBy { it.durationMs }
+        }
     }
 
     private fun updateSummary() {
@@ -648,7 +638,7 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
 
     private fun exportBackup(uri: android.net.Uri) {
         try {
-            val extra = prefs.all.filterKeys { it !in setOf("favorite_ids", "user_playlists_v1", "play_history_v1") }
+            val extra = prefs.all.filterKeys { it !in setOf("favorite_ids", "user_playlists_v1", "play_history_v1", "loudness_normalization") && !it.startsWith("track_analysis") && !it.startsWith(LoudnessGainCache.KEY_PREFIX) }
             val text = BackupCodec.encode(
                 favorites.toSet(), playlistStore.all(), PlayHistoryStore(prefs).load(),
                 SettingsStore(prefs).load(), extra
@@ -1077,14 +1067,7 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
         }
         nowTitle.text = song.title
         nowArtist.text = subtitle
-        analysisText.text = state.analysis?.let { analysis ->
-            buildList {
-                if (analysis.bpm > 0f) add(String.format(Locale.US, "%.0f BPM", analysis.bpm))
-                if (analysis.keyName.isNotBlank()) add(analysis.keyName + if (analysis.camelot.isNotBlank()) " (${analysis.camelot})" else "")
-                add(s("Basszus ${((analysis.bassIntensity * 100).toInt())}%", "Bass ${((analysis.bassIntensity * 100).toInt())}%"))
-                if (song.genre.isNotBlank()) add(song.genre)
-            }.joinToString(" · ")
-        } ?: s("Elemzés folyamatban…", "Analyzing track…")
+        genreText.text = song.genre
         bigTitle.text = song.title
         bigArtist.text = subtitle
         updateFavoriteUi(song)
@@ -1104,7 +1087,7 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
             hzText.text = "--.-- Hz"
             bassHistory.reset()
             bassHistoryText.text = ""
-            noteText.text = if (state.isPlaying) s("Elemzés...", "Analyzing...") else s("Megállítva", "Paused")
+            noteText.text = if (state.isPlaying) s("Mérés...", "Measuring...") else s("Megállítva", "Paused")
             visualizerView.reset()
             analyzer?.reset()
             adapter?.setSelectedId(song.id)
@@ -1237,17 +1220,22 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
             val newAnalyzer = SpectrumAnalyzer(outputSampleRate()) { spectrum, hz, note ->
                 runOnUiThread {
                     if (generation != analyzerGeneration) return@runOnUiThread
-                    visualizerView.updateSpectrum(spectrum)
+                    if (visualizerView.visibility == View.VISIBLE) {
+                        visualizerView.updateSpectrum(spectrum)
+                    }
                     if (showBassMeter) {
-                        hzText.text = if (hz > 0f) String.format(Locale.US, "%.1f Hz", hz) else "--.-- Hz"
-                        noteText.text = if (hz > 0f) note else if (lastSnapshot?.isPlaying == true) s("Nincs szubfrekvencia", "No sub frequency") else s("Megállítva", "Paused")
+                        val hzLabel = if (hz > 0f) String.format(Locale.US, "%.1f Hz", hz) else "--.-- Hz"
+                        if (hzText.text != hzLabel) hzText.text = hzLabel
+                        val noteLabel = if (hz > 0f) note else if (lastSnapshot?.isPlaying == true) s("Nincs szubfrekvencia", "No sub frequency") else s("Megállítva", "Paused")
+                        if (noteText.text != noteLabel) noteText.text = noteLabel
                         bassHistory.add(hz, spectrum, analyzer?.sampleRate ?: outputSampleRate())
-                        bassHistoryText.text = if (bassHistory.peakHz > 0f) {
+                        val historyLabel = if (bassHistory.peakHz > 0f) {
                             s(
-                                "Csúcs ${String.format(Locale.US, "%.1f", bassHistory.peakHz)} Hz · domináns ${String.format(Locale.US, "%.1f", bassHistory.dominantHz())} Hz",
-                                "Peak ${String.format(Locale.US, "%.1f", bassHistory.peakHz)} Hz · dominant ${String.format(Locale.US, "%.1f", bassHistory.dominantHz())} Hz"
+                                "Domináns ${String.format(Locale.US, "%.1f", bassHistory.dominantHz())} Hz · Csúcs ${String.format(Locale.US, "%.1f", bassHistory.peakHz)} Hz",
+                                "Dominant ${String.format(Locale.US, "%.1f", bassHistory.dominantHz())} Hz · Peak ${String.format(Locale.US, "%.1f", bassHistory.peakHz)} Hz"
                             )
                         } else ""
+                        if (bassHistoryText.text != historyLabel) bassHistoryText.text = historyLabel
                     }
                 }
             }
