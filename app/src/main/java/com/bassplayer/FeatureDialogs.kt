@@ -83,7 +83,7 @@ class FeatureDialogs(
         val presetLabel = text("", 15f)
         fun updatePresetLabel() {
             presetLabel.text = s("Equalizer preset: ", "Equalizer preset: ") + when (preset) {
-                EqPreset.FLAT -> s("Lapos", "Flat")
+                EqPreset.FLAT -> s("Kikapcsolva", "Off")
                 EqPreset.PARTYBOX -> "PartyBox"
                 EqPreset.HEADPHONES -> s("Fejhallgató", "Headphones")
                 EqPreset.CAR -> s("Autó", "Car")
@@ -93,7 +93,7 @@ class FeatureDialogs(
         updatePresetLabel()
         presetLabel.setOnClickListener {
             showChoice(s("Equalizer preset", "Equalizer preset"),
-                listOf(s("Lapos", "Flat"), "PartyBox", s("Fejhallgató", "Headphones"), s("Autó", "Car"), s("Maximális basszus", "Bass max")),
+                listOf(s("Kikapcsolva", "Off"), "PartyBox", s("Fejhallgató", "Headphones"), s("Autó", "Car"), s("Maximális basszus", "Bass max")),
                 preset.ordinal) { index ->
                 preset = EqPreset.entries[index]
                 updatePresetLabel()
