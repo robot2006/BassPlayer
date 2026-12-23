@@ -73,3 +73,22 @@ dependencies {
     testImplementation("org.mockito:mockito-core:5.11.0")
 }
 
+
+// Temporary CI diagnostic: surface lint errors as workflow annotations.
+tasks.register("printLintReport") {
+    doLast {
+        val report = layout.buildDirectory.file("reports/lint-results-debug.txt").get().asFile
+        if (report.exists()) {
+            val errors = report.readLines().filter { it.contains("Error:") }
+            val text = errors.joinToString("\n")
+            text.chunked(7000).forEachIndexed { index, chunk ->
+                val escaped = chunk.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+                println("::notice title=LintErrors${index + 1}::$escaped")
+            }
+            println("::notice title=LintErrorCount::${errors.size}")
+        }
+    }
+}
+tasks.named("lintDebug") {
+    finalizedBy("printLintReport")
+}
