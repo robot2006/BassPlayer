@@ -63,6 +63,7 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
     inner class LocalBinder : android.os.Binder() {
         fun setListener(listener: Listener?) { this@PlaybackService.listener = listener }
         fun playQueue(items: List<Song>, startIndex: Int) = this@PlaybackService.playQueue(items, startIndex)
+        fun playShuffle(items: List<Song>) = this@PlaybackService.playShuffle(items)
         fun restoreQueue(items: List<Song>, saved: SavedPlayback) = this@PlaybackService.restoreQueue(items, saved)
         fun playNext(song: Song) = this@PlaybackService.playNext(song)
         fun toggle() = this@PlaybackService.toggle()
@@ -359,6 +360,12 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
         } else queue.indices.toList()
         orderPosition = order.indexOf(start).coerceAtLeast(0)
         prepareQueue(positionMs = 0L, autoplay = true)
+    }
+
+    fun playShuffle(items: List<Song>) {
+        if (items.isEmpty()) return
+        shuffleEnabled = true
+        playQueue(items, items.indices.random())
     }
 
     fun restoreQueue(allSongs: List<Song>, saved: SavedPlayback) {

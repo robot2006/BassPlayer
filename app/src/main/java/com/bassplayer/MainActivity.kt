@@ -104,6 +104,7 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
     private var playbackArtist: String? = null
     private lateinit var playbackScopeBtn: TextView
     private lateinit var playlistsBtn: TextView
+    private lateinit var shufflePlayBtn: TextView
     private val playlistStore by lazy { PlaylistStore(prefs) }
     private val featureDialogs by lazy {
         FeatureDialogs(
@@ -290,6 +291,7 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
         filterBtn.setOnClickListener { showArtistFilterDialog() }
         playbackScopeBtn.setOnClickListener { showPlaybackScopeDialog() }
         playlistsBtn.setOnClickListener { showPlaylistsDialog() }
+        shufflePlayBtn.setOnClickListener { startShufflePlay() }
         favoritesFilterBtn.setOnClickListener {
             favoritesOnly = !favoritesOnly
             applyFilters()
@@ -410,6 +412,7 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
         loading = findViewById(R.id.loading)
         playbackScopeBtn = findViewById(R.id.playbackScopeBtn)
         playlistsBtn = findViewById(R.id.playlistsBtn)
+        shufflePlayBtn = findViewById(R.id.shufflePlayBtn)
 
         playerPanel = findViewById(R.id.playerPanel)
         nowCover = findViewById(R.id.nowCover)
@@ -970,6 +973,7 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
         if (::playbackScopeBtn.isInitialized) updatePlaybackScopeButton()
         if (::playlistsBtn.isInitialized) playlistsBtn.text = s("Lejátszási listák", "Playlists")
         if (::queueBtn.isInitialized) queueBtn.text = s("Sor", "Queue")
+        if (::shufflePlayBtn.isInitialized) shufflePlayBtn.text = s("🔀  Véletlen lejátszás", "🔀  Shuffle play")
         updateAnalyzerVisibility()
     }
 
@@ -995,6 +999,23 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
         val target = queue.indexOfFirst { it.id == currentSongId }
             .takeIf { it >= 0 } ?: 0
         binder?.playQueue(queue, target)
+    }
+
+    private fun startShufflePlay() {
+        val localBinder = binder
+        if (localBinder == null) {
+            Toast.makeText(this, s("A lejátszó még indul, próbáld újra.", "Player is starting. Try again in a moment."), Toast.LENGTH_SHORT).show()
+            return
+        }
+        // Respect the current search/filter/favorites/playback-scope context.
+        val contextSongs = displayedSongs.toList().ifEmpty {
+            sortSongs(masterSongs.filter(::matchesPlaybackScope))
+        }
+        if (contextSongs.isEmpty()) {
+            Toast.makeText(this, s("Nincs lejátszható szám ebben a nézetben.", "No songs are available in this view."), Toast.LENGTH_SHORT).show()
+            return
+        }
+        localBinder.playShuffle(contextSongs)
     }
 
     private fun playSong(index: Int) {
