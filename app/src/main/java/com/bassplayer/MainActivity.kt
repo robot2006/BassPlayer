@@ -73,6 +73,10 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
     private lateinit var visualizerView: VisualizerView
     private lateinit var hzText: TextView
     private lateinit var noteText: TextView
+    private lateinit var analysisText: TextView
+    private lateinit var bassHistoryText: TextView
+    private lateinit var queueBtn: TextView
+    private val bassHistory = BassHistory()
     private lateinit var seekBar: SeekBar
     private lateinit var currentTime: TextView
     private lateinit var totalTime: TextView
@@ -100,7 +104,53 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
     private var playbackArtist: String? = null
     private lateinit var playbackScopeBtn: TextView
     private lateinit var playlistsBtn: TextView
+    private lateinit var shufflePlayBtn: TextView
     private val playlistStore by lazy { PlaylistStore(prefs) }
+    private val featureDialogs by lazy {
+        FeatureDialogs(
+            activity = this,
+            prefs = prefs,
+            isEnglish = { isEnglish },
+            binder = { binder },
+            songs = { masterSongs.toList() },
+            favorites = { favorites.toSet() },
+            onPlaySongs = { selected -> if (selected.isNotEmpty()) binder?.playQueue(selected, 0) },
+            onAnalyzeLibrary = {
+                TrackAnalyzer.analyzeLibraryAsync(this, masterSongs.toList()) { done, total ->
+                    if (done == total) runOnUiThread {
+                        Toast.makeText(this, s("Könyvtár elemzése kész: $total szám.", "Library analysis complete: $total songs."), Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
+            onExportPlaylist = { playlist -> exportPlaylist(playlist) },
+            onImportPlaylist = { importPlaylistLauncher.launch(arrayOf("audio/x-mpegurl", "application/vnd.apple.mpegurl", "text/plain", "*/*")) },
+            onExportBackup = { exportBackupLauncher.launch("bassplayer-backup.json") },
+            onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }
+        )
+    }
+    private var pendingExportPlaylist: LocalPlaylist? = null
+    private val exportPlaylistLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("audio/x-mpegurl")) { uri ->
+        val playlist = pendingExportPlaylist
+        pendingExportPlaylist = null
+        if (uri != null && playlist != null) {
+            try {
+                val songs = playlist.songIds.mapNotNull { id -> masterSongs.find { it.id == id } }
+                contentResolver.openOutputStream(uri)?.use { it.write(M3u.generate(playlist.name, songs).toByteArray()) }
+                Toast.makeText(this, s("Lejátszási lista exportálva.", "Playlist exported."), Toast.LENGTH_SHORT).show()
+            } catch (_: Exception) {
+                Toast.makeText(this, s("Az exportálás nem sikerült.", "Export failed."), Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+    private val importPlaylistLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) importPlaylist(uri)
+    }
+    private val exportBackupLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) exportBackup(uri)
+    }
+    private val importBackupLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) importBackup(uri)
+    }
     private var isExpanded = false
 
     private val favorites = mutableSetOf<Long>()
@@ -109,11 +159,8 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
     }
 
     private val handler = Handler(Looper.getMainLooper())
-    private var pendingMetadataWrites: List<Pair<android.net.Uri, ContentValues>> = emptyList()
-    private val mediaWriteConsent = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
-        if (result.resultCode == RESULT_OK) applyPendingMetadataWrites()
-        else Toast.makeText(this, s("A módosítási engedélyt elutasítottad.", "The edit permission was denied."), Toast.LENGTH_LONG).show()
-        pendingMetadataWrites = emptyList()
+    private val metadataController by lazy {
+        MetadataController(this, { isEnglish }, { masterSongs.toList() }) { loadSongs() }
     }
     private val audioManager by lazy { getSystemService(AUDIO_SERVICE) as AudioManager }
 
@@ -157,6 +204,8 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Register the metadata consent launcher before the activity starts.
+        metadataController
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(R.layout.activity_main)
 
@@ -242,6 +291,7 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
         filterBtn.setOnClickListener { showArtistFilterDialog() }
         playbackScopeBtn.setOnClickListener { showPlaybackScopeDialog() }
         playlistsBtn.setOnClickListener { showPlaylistsDialog() }
+        shufflePlayBtn.setOnClickListener { startShufflePlay() }
         favoritesFilterBtn.setOnClickListener {
             favoritesOnly = !favoritesOnly
             applyFilters()
@@ -362,6 +412,7 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
         loading = findViewById(R.id.loading)
         playbackScopeBtn = findViewById(R.id.playbackScopeBtn)
         playlistsBtn = findViewById(R.id.playlistsBtn)
+        shufflePlayBtn = findViewById(R.id.shufflePlayBtn)
 
         playerPanel = findViewById(R.id.playerPanel)
         nowCover = findViewById(R.id.nowCover)
@@ -381,6 +432,10 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
         visualizerView = findViewById(R.id.visualizerView)
         hzText = findViewById(R.id.hzText)
         noteText = findViewById(R.id.noteText)
+        analysisText = findViewById(R.id.analysisText)
+        bassHistoryText = findViewById(R.id.bassHistoryText)
+        queueBtn = findViewById(R.id.queueBtn)
+        queueBtn.setOnClickListener { featureDialogs.showQueue() }
         seekBar = findViewById(R.id.seekBar)
         currentTime = findViewById(R.id.currentTime)
         totalTime = findViewById(R.id.totalTime)
@@ -429,95 +484,20 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
                 masterSongs.addAll(loaded)
                 applyFilters()
                 loading.visibility = View.GONE
-                binder?.snapshot()?.let { applySnapshot(it) }
+                val snapshot = binder?.snapshot()
+                if (snapshot?.song != null) {
+                    applySnapshot(snapshot)
+                } else {
+                    PlaybackStateStore(prefs).load()?.let { saved ->
+                        binder?.restoreQueue(masterSongs.toList(), saved)
+                    }
+                }
                 if (prefs.getBoolean("filename_auto_fill", false)) requestFilenameAutofill(masterSongs.toList())
             }
         }.start()
     }
 
-    private fun querySongs(): List<Song> {
-        val result = mutableListOf<Song>()
-        val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
-        } else {
-            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-        }
-
-        val projection = arrayOf(
-            MediaStore.Audio.Media._ID,
-            MediaStore.Audio.Media.TITLE,
-            MediaStore.Audio.Media.ARTIST,
-            MediaStore.Audio.Media.ALBUM,
-            MediaStore.Audio.Media.ALBUM_ID,
-            MediaStore.Audio.Media.DURATION,
-            MediaStore.Audio.Media.DATE_ADDED,
-            MediaStore.Audio.Media.DISPLAY_NAME,
-            "album_artist"
-        )
-        val selection = buildString {
-            append("${MediaStore.Audio.Media.DURATION} > 3000")
-            append(" AND ${MediaStore.Audio.Media.DURATION} <= 10800000")
-            append(" AND ${MediaStore.Audio.Media.IS_RINGTONE} = 0")
-            append(" AND ${MediaStore.Audio.Media.IS_ALARM} = 0")
-            append(" AND ${MediaStore.Audio.Media.IS_NOTIFICATION} = 0")
-            append(" AND (${MediaStore.Audio.Media.IS_MUSIC} != 0")
-            append(" OR ${MediaStore.Audio.Media.MIME_TYPE} LIKE 'audio/%'")
-            append(" OR ${MediaStore.Audio.Media.MIME_TYPE} LIKE 'application/ogg%')")
-        }
-        val sortOrder = "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
-
-        contentResolver.query(collection, projection, selection, null, sortOrder)?.use { cursor ->
-            val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
-            val titleColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
-            val artistColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
-            val albumColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
-            val albumIdColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
-            val durationColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
-            val dateColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
-            val fileNameColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
-            val albumArtistColumn = cursor.getColumnIndex("album_artist")
-
-            while (cursor.moveToNext()) {
-                val duration = cursor.getLong(durationColumn)
-                if (duration <= 3000 || duration > 10800000) continue
-
-                val id = cursor.getLong(idColumn)
-                val title = cursor.getString(titleColumn)?.trim()
-                    ?.takeIf { it.isNotEmpty() } ?: "Névtelen szám"
-                val rawArtist = cursor.getString(artistColumn)?.trim()
-                val artistMissing = rawArtist.isNullOrEmpty() || rawArtist == "<unknown>"
-                val artist = if (artistMissing) {
-                    "Ismeretlen előadó"
-                } else {
-                    rawArtist
-                }
-                val rawAlbumArtist = if (albumArtistColumn >= 0) cursor.getString(albumArtistColumn)?.trim() else null
-                val albumArtistMissing = rawAlbumArtist.isNullOrEmpty() || rawAlbumArtist == "<unknown>"
-                val album = cursor.getString(albumColumn)?.trim()
-                    ?.takeIf { it.isNotEmpty() && it != "<unknown>" } ?: ""
-                val dateAdded = cursor.getLong(dateColumn)
-
-                result.add(
-                    Song(
-                        id = id,
-                        title = title,
-                        artist = artist,
-                        album = album,
-                        durationMs = duration,
-                        albumId = cursor.getLong(albumIdColumn),
-                        dateAdded = dateAdded,
-                        uri = ContentUris.withAppendedId(collection, id),
-                        albumArtist = if (albumArtistMissing) artist else rawAlbumArtist.orEmpty(),
-                        artistMissing = artistMissing,
-                        fileName = cursor.getString(fileNameColumn) ?: title,
-                        albumArtistMissing = albumArtistMissing
-                    )
-                )
-            }
-        }
-
-        return result
-    }
+    private fun querySongs(): List<Song> = LibraryRepository.querySongs(this)
 
     private fun applyFilters() {
         val query = searchInput.text.toString().trim().lowercase(Locale.getDefault())
@@ -631,10 +611,85 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
         val lists = playlistStore.all()
         val options = mutableListOf(s("＋ Új lejátszási lista", "＋ New playlist"))
         options += lists.map { it.name }
-        if (lists.isEmpty()) { showModernChoiceDialog(s("Lejátszási listák", "Playlists"), options, -1) { createPlaylist() }; return }
+        options += s("Okos listák, import/export, mentés…", "Smart lists, import/export, backup…")
         showModernChoiceDialog(s("Lejátszási listák", "Playlists"), options, -1) { index ->
-            if (index == 0) createPlaylist() else showPlaylistActions(lists[index - 1])
+            when {
+                index == 0 -> createPlaylist()
+                index == options.lastIndex -> featureDialogs.showLibraryTools(lists)
+                else -> showPlaylistActions(lists[index - 1])
+            }
         }
+    }
+
+    private fun exportPlaylist(playlist: LocalPlaylist) {
+        pendingExportPlaylist = playlist
+        exportPlaylistLauncher.launch(playlist.name.replace(Regex("[^\\p{L}\\p{N} _-]"), "").ifBlank { "playlist" } + ".m3u")
+    }
+
+    private fun importPlaylist(uri: android.net.Uri) {
+        Thread {
+            try {
+                val text = contentResolver.openInputStream(uri)?.bufferedReader()?.readText().orEmpty()
+                val matched = M3u.match(M3u.parse(text), masterSongs.toList())
+                runOnUiThread {
+                    if (matched.isEmpty()) {
+                        Toast.makeText(this, s("Nem találtam egyező számot az M3U fájlban.", "No matching songs were found in the M3U file."), Toast.LENGTH_LONG).show()
+                    } else {
+                        val name = s("Importált lista", "Imported playlist") + " " + (playlistStore.all().size + 1)
+                        playlistStore.save(playlistStore.all() + LocalPlaylist(name, matched.map { it.id }))
+                        Toast.makeText(this, s("Importálva: ${matched.size} szám.", "Imported: ${matched.size} songs."), Toast.LENGTH_LONG).show()
+                    }
+                }
+            } catch (_: Exception) {
+                runOnUiThread { Toast.makeText(this, s("Az importálás nem sikerült.", "Import failed."), Toast.LENGTH_LONG).show() }
+            }
+        }.start()
+    }
+
+    private fun exportBackup(uri: android.net.Uri) {
+        try {
+            val extra = prefs.all.filterKeys { it !in setOf("favorite_ids", "user_playlists_v1", "play_history_v1") }
+            val text = BackupCodec.encode(
+                favorites.toSet(), playlistStore.all(), PlayHistoryStore(prefs).load(),
+                SettingsStore(prefs).load(), extra
+            )
+            contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) }
+            Toast.makeText(this, s("Mentés exportálva.", "Backup exported."), Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+            Toast.makeText(this, s("A mentés exportálása nem sikerült.", "Backup export failed."), Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun importBackup(uri: android.net.Uri) {
+        Thread {
+            try {
+                val text = contentResolver.openInputStream(uri)?.bufferedReader()?.readText().orEmpty()
+                val decoded = BackupCodec.decode(text)
+                runOnUiThread {
+                    favorites.clear(); favorites.addAll(decoded.favorites); saveFavorites()
+                    playlistStore.save(decoded.playlists)
+                    PlayHistoryStore(prefs).replace(decoded.history)
+                    SettingsStore(prefs).save(decoded.settings)
+                    binder?.applySettings(decoded.settings)
+                    val editor = prefs.edit()
+                    decoded.preferences.keys().forEach { key ->
+                        when (val value = decoded.preferences.opt(key)) {
+                            is Boolean -> editor.putBoolean(key, value)
+                            is Int -> editor.putInt(key, value)
+                            is Long -> editor.putLong(key, value)
+                            is Double -> editor.putFloat(key, value.toFloat())
+                            is String -> editor.putString(key, value)
+                            is org.json.JSONArray -> editor.putStringSet(key, (0 until value.length()).map { value.optString(it) }.toSet())
+                        }
+                    }
+                    editor.apply()
+                    applyFilters()
+                    Toast.makeText(this, s("Mentés visszaállítva.", "Backup restored."), Toast.LENGTH_LONG).show()
+                }
+            } catch (_: Exception) {
+                runOnUiThread { Toast.makeText(this, s("A mentés visszaállítása nem sikerült.", "Backup restore failed."), Toast.LENGTH_LONG).show() }
+            }
+        }.start()
     }
 
     private fun createPlaylist() {
@@ -734,7 +789,7 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
                 val values = ContentValues().apply {
                     put(MediaStore.Audio.Media.TITLE, fields[0].second.text.toString().trim())
                     put(MediaStore.Audio.Media.ARTIST, fields[1].second.text.toString().trim())
-                    put(MediaStore.Audio.Media.ALBUM_ARTIST, fields[2].second.text.toString().trim())
+                    put("album_artist", fields[2].second.text.toString().trim())
                     put(MediaStore.Audio.Media.ALBUM, fields[3].second.text.toString().trim())
                 }
                 requestMetadataWrite(listOf(song.uri to values))
@@ -869,68 +924,28 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
     private fun s(hungarian: String, english: String) = if (isEnglish) english else hungarian
 
     private fun showSettingsDialog() {
-        val panel = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            setPadding(dp(20), dp(12), dp(20), dp(8))
-        }
-        fun checkRow(label: String, checked: Boolean): android.widget.CheckBox =
-            android.widget.CheckBox(this).apply {
-                text = label
-                isChecked = checked
-                textSize = 15f
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text))
-                buttonTintList = android.content.res.ColorStateList.valueOf(ContextCompat.getColor(this@MainActivity, R.color.green_bright))
-                setPadding(dp(10), dp(12), dp(10), dp(12))
-            }
-        val meter = checkRow(s("Szubfrekvencia-mérő", "Bass frequency meter"), showBassMeter)
-        val visual = checkRow(s("Vizualizátor", "Visualizer"), showVisualizer)
-        val filenameFill = checkRow(s("Hiányzó előadók felismerése fájlnévből", "Detect missing artists from filenames"), prefs.getBoolean("filename_auto_fill", false))
-        panel.addView(meter)
-        panel.addView(visual)
-        panel.addView(filenameFill)
-        panel.addView(android.widget.Button(this).apply {
-            text = s("Hiányzó metaadatok kitöltése…", "Fill missing metadata…")
-            setOnClickListener { showMetadataFillPreview() }
-        })
-        val language = android.widget.TextView(this).apply {
-            text = "${s("Nyelv", "Language")}: ${if (isEnglish) "English" else "Magyar"}  ›"
-            textSize = 15f
-            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text))
-            setPadding(dp(18), dp(16), dp(18), dp(16))
-            background = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
-                setColor(ContextCompat.getColor(this@MainActivity, R.color.card))
-            }
-            setOnClickListener {
-                showModernChoiceDialog(s("Nyelv kiválasztása", "Choose language"), listOf("Magyar", "English"), if (isEnglish) 1 else 0) { index ->
-                    appLanguage = if (index == 0) "hu" else "en"
-                    showBassMeter = meter.isChecked
-                    showVisualizer = visual.isChecked
-                    prefs.edit().putString("app_language", appLanguage)
-                        .putBoolean("show_bass_meter", showBassMeter)
-                        .putBoolean("show_visualizer", showVisualizer)
-                        .putBoolean("filename_auto_fill", filenameFill.isChecked).apply()
-                    recreate()
-                }
-            }
-        }
-        panel.addView(language, android.widget.LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-        val dialog = AlertDialog.Builder(this)
-            .setTitle(s("Beállítások", "Settings"))
-            .setView(panel)
-            .setPositiveButton(s("Kész", "Done")) { _, _ ->
-                showBassMeter = meter.isChecked
-                showVisualizer = visual.isChecked
+        featureDialogs.showPlayerSettings(
+            showBassMeter = showBassMeter,
+            showVisualizer = showVisualizer,
+            filenameFill = prefs.getBoolean("filename_auto_fill", false),
+            onSave = { meter, visual, filename, _ ->
+                showBassMeter = meter
+                showVisualizer = visual
                 prefs.edit().putBoolean("show_bass_meter", showBassMeter)
                     .putBoolean("show_visualizer", showVisualizer)
-                    .putBoolean("filename_auto_fill", filenameFill.isChecked).apply()
+                    .putBoolean("filename_auto_fill", filename).apply()
                 updateAnalyzerVisibility()
-                if (filenameFill.isChecked) requestFilenameAutofill(masterSongs.toList())
-            }
-            .setNegativeButton(s("Mégse", "Cancel"), null)
-            .create()
-        dialog.show()
-        styleDialog(dialog)
+                if (filename) requestFilenameAutofill(masterSongs.toList())
+            },
+            onLanguage = {
+                showModernChoiceDialog(s("Nyelv kiválasztása", "Choose language"), listOf("Magyar", "English"), if (isEnglish) 1 else 0) { index ->
+                    appLanguage = if (index == 0) "hu" else "en"
+                    prefs.edit().putString("app_language", appLanguage).apply()
+                    recreate()
+                }
+            },
+            onMetadataFill = { showMetadataFillPreview() }
+        )
     }
 
     private fun styleDialog(dialog: AlertDialog) {
@@ -940,127 +955,10 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
         })
     }
 
-    private fun showMetadataFillPreview() {
-        val candidates = masterSongs.mapNotNull { song ->
-            val parsed = FilenameMetadataParser.parse(song.fileName) ?: return@mapNotNull null
-            val artist = parsed.artist.takeIf { song.artistMissing }
-            val albumArtist = parsed.albumArtist.takeIf { song.albumArtistMissing }
-            if (artist == null && albumArtist == null) null else Triple(song, artist, albumArtist)
-        }
-        if (candidates.isEmpty()) {
-            Toast.makeText(this, s("Nincs hiányzó, felismerhető előadómező.", "No missing artist fields could be inferred."), Toast.LENGTH_SHORT).show()
-            return
-        }
-        val preview = candidates.joinToString("\n\n") { (song, artist, albumArtist) ->
-            "${song.title}\n${artist?.let { "${s("Előadók", "Artists")}: $it" } ?: ""}${if (artist != null && albumArtist != null) "\n" else ""}${albumArtist?.let { "${s("Album előadója", "Album artist")}: $it" } ?: ""}"
-        }
-        AlertDialog.Builder(this).setTitle(s("Előnézet · ${candidates.size} szám", "Preview · ${candidates.size} songs"))
-            .setMessage(preview).setNegativeButton(s("Mégse", "Cancel"), null)
-            .setPositiveButton(s("Üresek kitöltése", "Fill empty fields")) { _, _ ->
-                val writes = candidates.map { (song, artist, albumArtist) ->
-                    song.uri to ContentValues().apply {
-                        artist?.let { put(MediaStore.Audio.Media.ARTIST, it) }
-                        albumArtist?.let { put(MediaStore.Audio.Media.ALBUM_ARTIST, it) }
-                    }
-                }
-                requestMetadataWrite(writes)
-            }.show().also(::styleDialog)
-    }
-
-    private fun requestFilenameAutofill(songs: List<Song>) {
-        val writes = songs.mapNotNull { song ->
-            val parsed = FilenameMetadataParser.parse(song.fileName) ?: return@mapNotNull null
-            if (!song.artistMissing && !song.albumArtistMissing) return@mapNotNull null
-            song.uri to ContentValues().apply {
-                if (song.artistMissing) put(MediaStore.Audio.Media.ARTIST, parsed.artist)
-                if (song.albumArtistMissing) put(MediaStore.Audio.Media.ALBUM_ARTIST, parsed.albumArtist)
-            }
-        }
-        if (writes.isNotEmpty()) requestMetadataWrite(writes)
-    }
-
-    private fun requestMetadataWrite(writes: List<Pair<android.net.Uri, ContentValues>>) {
-        if (writes.isEmpty()) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            try {
-                pendingMetadataWrites = writes
-                val request = MediaStore.createWriteRequest(contentResolver, writes.map { it.first })
-                mediaWriteConsent.launch(IntentSenderRequest.Builder(request.intentSender).build())
-            } catch (_: Exception) {
-                pendingMetadataWrites = emptyList()
-                Toast.makeText(this, s("Nem sikerült engedélyt kérni a metaadatok módosításához.", "Could not request permission to edit metadata."), Toast.LENGTH_LONG).show()
-            }
-        } else {
-            pendingMetadataWrites = writes
-            applyPendingMetadataWrites()
-        }
-    }
-
-    private fun applyPendingMetadataWrites() {
-        var updated = 0
-        var failed = 0
-        pendingMetadataWrites.forEach { (uri, values) ->
-            try {
-                val writtenToFile = if (isMp3(uri)) writeMp3Tags(uri, values) else false
-                if (writtenToFile) {
-                    updated++
-                    contentResolver.notifyChange(uri, null)
-                    requestMediaRescan(uri)
-                } else {
-                    val id = uri.lastPathSegment
-                    val count = contentResolver.update(uri, values, "${MediaStore.Audio.Media._ID} = ?", arrayOf(id))
-                    if (count > 0 || metadataMatches(uri, values)) updated++ else failed++
-                }
-            } catch (_: Exception) { failed++ }
-        }
-        if (updated > 0) handler.postDelayed({ loadSongs() }, 1200)
-        Toast.makeText(this, if (failed == 0) s("Metaadatok frissítve: $updated", "Metadata updated: $updated") else s("Frissítve: $updated · nem módosult: $failed", "Updated: $updated · unchanged: $failed"), Toast.LENGTH_LONG).show()
-    }
-
-    private fun isMp3(uri: android.net.Uri): Boolean = try {
-        contentResolver.query(uri, arrayOf(MediaStore.Audio.Media.DISPLAY_NAME, MediaStore.Audio.Media.MIME_TYPE), null, null, null)?.use { cursor ->
-            cursor.moveToFirst() && (
-                cursor.getString(0)?.endsWith(".mp3", ignoreCase = true) == true ||
-                    cursor.getString(1)?.equals("audio/mpeg", ignoreCase = true) == true
-                )
-        } == true
-    } catch (_: Exception) { false }
-
-    private fun writeMp3Tags(uri: android.net.Uri, values: ContentValues): Boolean {
-        val fields = buildMap {
-            values.getAsString(MediaStore.Audio.Media.ARTIST)?.let { put("artist", it) }
-            values.getAsString(MediaStore.Audio.Media.ALBUM_ARTIST)?.let { put("album_artist", it) }
-            values.getAsString(MediaStore.Audio.Media.TITLE)?.let { put("title", it) }
-            values.getAsString(MediaStore.Audio.Media.ALBUM)?.let { put("album", it) }
-        }
-        if (fields.isEmpty()) return false
-        val original = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return false
-        val updatedBytes = Mp3Id3Editor.update(original, Mp3Id3Editor.fields(fields)) ?: return false
-        contentResolver.openOutputStream(uri, "wt")?.use { output -> output.write(updatedBytes); output.flush() } ?: return false
-        return true
-    }
-
-    private fun requestMediaRescan(uri: android.net.Uri) {
-        try {
-            val path = contentResolver.query(uri, arrayOf(MediaStore.Audio.Media.DATA), null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) cursor.getString(0) else null
-            }
-            if (!path.isNullOrBlank()) android.media.MediaScannerConnection.scanFile(this, arrayOf(path), null, null)
-        } catch (_: Exception) { }
-    }
-
-    private fun metadataMatches(uri: android.net.Uri, values: ContentValues): Boolean {
-        val columns = values.keySet().toTypedArray()
-        return try {
-            contentResolver.query(uri, columns, null, null, null)?.use { cursor ->
-                if (!cursor.moveToFirst()) return false
-                columns.all { column ->
-                    val index = cursor.getColumnIndex(column)
-                    index >= 0 && cursor.getString(index) == values.getAsString(column)
-                }
-            } == true
-        } catch (_: Exception) { false }
-    }
+    private fun showMetadataFillPreview() = metadataController.showMetadataFillPreview()
+    private fun requestFilenameAutofill(songs: List<Song>) = metadataController.requestFilenameAutofill(songs)
+    private fun requestMetadataWrite(writes: List<Pair<android.net.Uri, ContentValues>>) =
+        metadataController.requestMetadataWrite(writes)
 
     private fun applyLocalizedUi() {
         if (!::searchInput.isInitialized) return
@@ -1074,6 +972,8 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
         findViewById<ImageButton>(R.id.favoritesFilterBtn).contentDescription = s("Csak kedvencek", "Favorites only")
         if (::playbackScopeBtn.isInitialized) updatePlaybackScopeButton()
         if (::playlistsBtn.isInitialized) playlistsBtn.text = s("Lejátszási listák", "Playlists")
+        if (::queueBtn.isInitialized) queueBtn.text = s("Sor", "Queue")
+        if (::shufflePlayBtn.isInitialized) shufflePlayBtn.text = s("🔀  Véletlen lejátszás", "🔀  Shuffle play")
         updateAnalyzerVisibility()
     }
 
@@ -1082,14 +982,14 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
         val meterVisibility = if (showBassMeter) View.VISIBLE else View.GONE
         hzText.visibility = meterVisibility
         noteText.visibility = meterVisibility
+        if (::bassHistoryText.isInitialized) bassHistoryText.visibility = meterVisibility
         findViewById<View>(R.id.bassCaption)?.visibility = meterVisibility
         visualizerView.visibility = if (showVisualizer) View.VISIBLE else View.GONE
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
-    private fun artistNames(raw: String): List<String> = raw.split(Regex("\\s*[;,/&]\\s*|\\s+X\\s+|\\s+feat\\.?\\s+|\\s+ft\\.?\\s+", RegexOption.IGNORE_CASE))
-        .map { it.trim() }.filter { it.isNotEmpty() && !it.equals("Unknown artist", true) }
+    private fun artistNames(raw: String): List<String> = ArtistNames.split(raw)
 
     private fun startPlaybackFromList() {
         if (binder == null || masterSongs.isEmpty()) return
@@ -1099,6 +999,23 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
         val target = queue.indexOfFirst { it.id == currentSongId }
             .takeIf { it >= 0 } ?: 0
         binder?.playQueue(queue, target)
+    }
+
+    private fun startShufflePlay() {
+        val localBinder = binder
+        if (localBinder == null) {
+            Toast.makeText(this, s("A lejátszó még indul, próbáld újra.", "Player is starting. Try again in a moment."), Toast.LENGTH_SHORT).show()
+            return
+        }
+        // Respect the current search/filter/favorites/playback-scope context.
+        val contextSongs = displayedSongs.toList().ifEmpty {
+            sortSongs(masterSongs.filter(::matchesPlaybackScope))
+        }
+        if (contextSongs.isEmpty()) {
+            Toast.makeText(this, s("Nincs lejátszható szám ebben a nézetben.", "No songs are available in this view."), Toast.LENGTH_SHORT).show()
+            return
+        }
+        localBinder.playShuffle(contextSongs)
     }
 
     private fun playSong(index: Int) {
@@ -1160,6 +1077,14 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
         }
         nowTitle.text = song.title
         nowArtist.text = subtitle
+        analysisText.text = state.analysis?.let { analysis ->
+            buildList {
+                if (analysis.bpm > 0f) add(String.format(Locale.US, "%.0f BPM", analysis.bpm))
+                if (analysis.keyName.isNotBlank()) add(analysis.keyName + if (analysis.camelot.isNotBlank()) " (${analysis.camelot})" else "")
+                add(s("Basszus ${((analysis.bassIntensity * 100).toInt())}%", "Bass ${((analysis.bassIntensity * 100).toInt())}%"))
+                if (song.genre.isNotBlank()) add(song.genre)
+            }.joinToString(" · ")
+        } ?: s("Elemzés folyamatban…", "Analyzing track…")
         bigTitle.text = song.title
         bigArtist.text = subtitle
         updateFavoriteUi(song)
@@ -1177,6 +1102,8 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
             AlbumArtLoader.bind(nowCover, song, 320)
             AlbumArtLoader.bind(bigCover, song, 1024, preserveAspectRatio = true)
             hzText.text = "--.-- Hz"
+            bassHistory.reset()
+            bassHistoryText.text = ""
             noteText.text = if (state.isPlaying) s("Elemzés...", "Analyzing...") else s("Megállítva", "Paused")
             visualizerView.reset()
             analyzer?.reset()
@@ -1314,6 +1241,13 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
                     if (showBassMeter) {
                         hzText.text = if (hz > 0f) String.format(Locale.US, "%.1f Hz", hz) else "--.-- Hz"
                         noteText.text = if (hz > 0f) note else if (lastSnapshot?.isPlaying == true) s("Nincs szubfrekvencia", "No sub frequency") else s("Megállítva", "Paused")
+                        bassHistory.add(hz, spectrum, analyzer?.sampleRate ?: outputSampleRate())
+                        bassHistoryText.text = if (bassHistory.peakHz > 0f) {
+                            s(
+                                "Csúcs ${String.format(Locale.US, "%.1f", bassHistory.peakHz)} Hz · domináns ${String.format(Locale.US, "%.1f", bassHistory.dominantHz())} Hz",
+                                "Peak ${String.format(Locale.US, "%.1f", bassHistory.peakHz)} Hz · dominant ${String.format(Locale.US, "%.1f", bassHistory.dominantHz())} Hz"
+                            )
+                        } else ""
                     }
                 }
             }

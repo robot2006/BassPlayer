@@ -19,8 +19,8 @@ android {
         applicationId = "com.bassplayer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "1.6.2"
+        versionCode = 17
+        versionName = "2.0.1"
     }
 
     signingConfigs {
@@ -42,7 +42,8 @@ android {
             if (releaseSigningFile.exists()) {
                 signingConfig = signingConfigs.getByName("release")
             }
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -68,5 +69,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.4.1")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
+    testImplementation("org.mockito:mockito-core:5.11.0")
 }
 

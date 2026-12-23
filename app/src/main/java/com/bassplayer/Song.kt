@@ -16,7 +16,8 @@ data class Song(
     val albumArtist: String = artist,
     val artistMissing: Boolean = false,
     val fileName: String = title,
-    val albumArtistMissing: Boolean = false
+    val albumArtistMissing: Boolean = false,
+    val genre: String = ""
 ) : Parcelable {
 
     override fun describeContents(): Int = 0
@@ -34,6 +35,7 @@ data class Song(
         dest.writeInt(if (artistMissing) 1 else 0)
         dest.writeString(fileName)
         dest.writeInt(if (albumArtistMissing) 1 else 0)
+        dest.writeString(genre)
     }
 
     companion object {
@@ -51,7 +53,8 @@ data class Song(
                 albumArtist = parcel.readString().orEmpty(),
                 artistMissing = parcel.readInt() != 0,
                 fileName = parcel.readString().orEmpty(),
-                albumArtistMissing = parcel.readInt() != 0
+                albumArtistMissing = parcel.readInt() != 0,
+                genre = parcel.readString().orEmpty()
             )
 
             override fun newArray(size: Int): Array<Song?> = arrayOfNulls(size)
