@@ -31,6 +31,7 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import kotlin.math.cos
 import kotlin.math.sin
+import java.util.concurrent.Executors
 
 class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusChangeListener {
 
@@ -158,6 +159,13 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
     private var fadeDurationMs = 0L
     private var fadeTargetOrderPosition = -1
     private var restorePendingToggle = false
+    private var pendingFutureSync = false
+    private var notifyScheduled = false
+    private var persistScheduled = false
+    private var pendingPersistPosition = 0L
+    private val persistExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "BassPlayerPersist").apply { isDaemon = true }
+    }
 
     private val index: Int get() = order.getOrNull(orderPosition) ?: -1
     private val currentSong: Song? get() = queue.getOrNull(index)
@@ -301,7 +309,7 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
     }
 
     override fun onDestroy() {
-        persistState(currentPosition())
+        persistNow(currentPosition())
         mainHandler.removeCallbacksAndMessages(null)
         releasePlayers()
         effects.release()
@@ -311,7 +319,7 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        persistState(currentPosition())
+        persistNow(currentPosition())
         if (!playing) stopAndCleanup()
         super.onTaskRemoved(rootIntent)
     }
@@ -475,7 +483,12 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
      */
     private fun syncFuturePlayerItems() {
         val current = player ?: return
-        if (fadePlayer != null) cancelFade()
+        if (fadePlayer != null) {
+            // Do not cancel an audible crossfade for a queue-only change.
+            // The promoted deck gets the new future order immediately after.
+            pendingFutureSync = true
+            return
+        }
         val expectedCurrentIndex = orderPosition - playerOrderOffset
         val currentId = currentSong?.id?.toString()
         val timelineMatches = expectedCurrentIndex in 0 until current.mediaItemCount &&
@@ -485,15 +498,30 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
             rebuildPlayerItems(currentPosition(), wantsPlay)
             return
         }
-        val futureItems = order.drop(orderPosition + 1).mapNotNull { queueIndex ->
-            queue.getOrNull(queueIndex)?.let { mediaItem(it) }
+        val desiredFuture = order.drop(orderPosition + 1)
+        val existingCount = current.mediaItemCount - expectedCurrentIndex - 1
+        var commonPrefix = 0
+        while (commonPrefix < minOf(existingCount, desiredFuture.size)) {
+            val existingId = current.getMediaItemAt(expectedCurrentIndex + 1 + commonPrefix).mediaId
+            val desiredId = queue.getOrNull(desiredFuture[commonPrefix])?.id?.toString()
+            if (existingId != desiredId) break
+            commonPrefix++
         }
+        var commonSuffix = 0
+        while (commonSuffix < minOf(existingCount, desiredFuture.size) - commonPrefix) {
+            val existingId = current.getMediaItemAt(current.mediaItemCount - 1 - commonSuffix).mediaId
+            val desiredId = queue.getOrNull(desiredFuture[desiredFuture.lastIndex - commonSuffix])?.id?.toString()
+            if (existingId != desiredId) break
+            commonSuffix++
+        }
+        val replaceFrom = expectedCurrentIndex + 1 + commonPrefix
+        val replaceTo = current.mediaItemCount - commonSuffix
+        val replacement = desiredFuture
+            .subList(commonPrefix, desiredFuture.size - commonSuffix)
+            .mapNotNull { queueIndex -> queue.getOrNull(queueIndex)?.let { mediaItem(it) } }
+        if (replaceFrom == replaceTo && replacement.isEmpty()) return
         try {
-            current.replaceMediaItems(
-                expectedCurrentIndex + 1,
-                current.mediaItemCount,
-                futureItems
-            )
+            current.replaceMediaItems(replaceFrom, replaceTo, replacement)
         } catch (_: Exception) {
             rebuildPlayerItems(currentPosition(), wantsPlay)
         }
@@ -501,9 +529,25 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
 
     fun playQueuePosition(position: Int) {
         if (position !in order.indices) return
+        if (seekWithinTimeline(position)) return
         cancelFade()
         orderPosition = position
         prepareQueue(0L, autoplay = true)
+    }
+
+    /** Next/previous/queue jumps reuse the prepared timeline when possible. */
+    private fun seekWithinTimeline(targetOrderPosition: Int): Boolean {
+        val current = player ?: return false
+        if (fadePlayer != null) return false
+        val relative = targetOrderPosition - playerOrderOffset
+        val targetSong = queue.getOrNull(order.getOrNull(targetOrderPosition) ?: -1) ?: return false
+        if (relative !in 0 until current.mediaItemCount) return false
+        if (current.getMediaItemAt(relative).mediaId != targetSong.id.toString()) return false
+        orderPosition = targetOrderPosition
+        wantsPlay = true
+        current.seekTo(relative, 0L)
+        if (requestFocus()) current.play()
+        return true
     }
 
     fun toggle() {
@@ -528,8 +572,8 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
 
     fun skip(delta: Int) {
         if (queue.isEmpty() || order.isEmpty()) return
-        cancelFade()
         if (delta < 0 && currentPosition() > 3000L) {
+            cancelFade()
             seekTo(0L); return
         }
         var target = orderPosition + delta
@@ -542,21 +586,32 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
             } else return
         }
         if (target < 0) target = if (repeatMode == REPEAT_ALL) order.lastIndex else 0
+        if (seekWithinTimeline(target)) return
+        cancelFade()
         orderPosition = target
         prepareQueue(0L, autoplay = true)
     }
 
     fun setShuffle(enabled: Boolean) {
+        if (shuffleEnabled == enabled) return
         shuffleEnabled = enabled
-        if (queue.isNotEmpty()) {
-            val currentIndex = index.coerceAtLeast(0)
-            val position = currentPosition()
-            order = if (enabled) SmartShuffle.order(queue.map { it.artist }, currentIndex, settings.smartShuffle)
-            else queue.indices.toList()
-            orderPosition = order.indexOf(currentIndex).coerceAtLeast(0)
+        if (queue.isNotEmpty() && orderPosition in order.indices) {
+            // Critical: keep played/current prefix and orderPosition unchanged.
+            // Previously SmartShuffle put current first, timeline matching
+            // failed, and sync fell back to setMediaItems()+prepare(), which
+            // audibly stuttered. Now only future items are replaced.
+            order = QueueLogic.toggleShuffleOrder(
+                artists = queue.map { it.artist },
+                order = order,
+                orderPosition = orderPosition,
+                enabled = enabled,
+                smart = settings.smartShuffle
+            )
             syncFuturePlayerItems()
         }
-        persistState(currentPosition()); notifyState()
+        stateStore.saveModes(shuffleEnabled, repeatMode)
+        persistState(currentPosition())
+        notifyState()
     }
 
     fun cycleRepeat() {
@@ -565,18 +620,31 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
             REPEAT_ALL -> REPEAT_ONE
             else -> REPEAT_OFF
         }
-        applyRepeatMode(player)
-        persistState(currentPosition()); notifyState()
+        // Repeat is only a player mode flag; never touch shuffle/timeline.
+        val target = if (repeatMode == REPEAT_ONE) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+        player?.let { if (it.repeatMode != target) it.repeatMode = target }
+        fadePlayer?.let { if (it.repeatMode != target) it.repeatMode = target }
+        stateStore.saveModes(shuffleEnabled, repeatMode)
+        notifyState()
     }
 
     fun applySettings(newSettings: PlayerSettings) {
-        val oldSleep = settings.sleepTimerMinutes
+        if (newSettings == settings) return
+        val old = settings
         settings = newSettings
         settingsStore.save(newSettings)
-        effects.apply(settings, normalizationGainDb)
-        applyVolume()
-        if (newSettings.sleepTimerMinutes != oldSleep) setSleepTimer(newSettings.sleepTimerMinutes)
-        notifyState()
+        val audioChanged = old.eqPreset != newSettings.eqPreset ||
+            old.subBoost != newSettings.subBoost ||
+            old.normalization != newSettings.normalization
+        if (audioChanged) {
+            effects.apply(settings, normalizationGainDb)
+            applyVolume()
+        }
+        if (newSettings.sleepTimerMinutes != old.sleepTimerMinutes) {
+            setSleepTimer(newSettings.sleepTimerMinutes)
+        } else {
+            notifyState()
+        }
     }
 
     fun setSleepTimer(minutes: Int) {
@@ -677,8 +745,8 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
     private fun applyRepeatMode(exo: ExoPlayer?) {
         if (exo == null) return
         // Repeat-all is handled explicitly so reshuffle and crossfade can run.
-        exo.repeatMode = if (repeatMode == REPEAT_ONE) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-        exo.shuffleModeEnabled = false
+        val target = if (repeatMode == REPEAT_ONE) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+        if (exo.repeatMode != target) exo.repeatMode = target
     }
 
     private fun onSongChanged(recordHistory: Boolean = true) {
@@ -791,6 +859,10 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
         prepared = true
         attachEffects()
         onSongChanged()
+        if (pendingFutureSync) {
+            pendingFutureSync = false
+            syncFuturePlayerItems()
+        }
         startTicker()
     }
 
@@ -800,6 +872,7 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
         }
         fadePlayer = null
         pendingOrder = null
+        pendingFutureSync = false
         fadeTargetOrderPosition = -1
         applyVolume()
     }
@@ -970,9 +1043,12 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
     }
 
     private fun notifyState() {
-        if (releasing) return
-        val state = snapshot()
-        mainHandler.post { listener?.onStateChanged(state) }
+        if (releasing || notifyScheduled) return
+        notifyScheduled = true
+        mainHandler.post {
+            notifyScheduled = false
+            if (!releasing) listener?.onStateChanged(snapshot())
+        }
     }
 
     private fun ensureForeground() {
@@ -1025,12 +1101,32 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
 
     private fun persistState(position: Long) {
         if (queue.isEmpty() || order.isEmpty()) return
-        stateStore.save(SavedPlayback(queue.map { it.id }, order, orderPosition, position, shuffleEnabled, repeatMode))
-        prefs.edit()
-            .putString("widget_title", currentSong?.title.orEmpty())
-            .putString("widget_artist", currentSong?.artist.orEmpty())
-            .putBoolean("widget_playing", playing)
-            .apply()
+        pendingPersistPosition = position
+        if (persistScheduled) return
+        persistScheduled = true
+        // Coalesce bursts and read the latest state when the delay expires.
+        // JSON serialization then runs off the main thread, so shuffle,
+        // repeat, seek and progress ticks cannot block audio/UI work.
+        mainHandler.postDelayed({
+            persistScheduled = false
+            persistNow(pendingPersistPosition)
+        }, 350L)
+    }
+
+    private fun persistNow(position: Long) {
+        if (queue.isEmpty() || order.isEmpty()) return
+        val saved = SavedPlayback(queue.map { it.id }, order.toList(), orderPosition, position, shuffleEnabled, repeatMode)
+        val title = currentSong?.title.orEmpty()
+        val artist = currentSong?.artist.orEmpty()
+        val isPlaying = playing
+        persistExecutor.execute {
+            stateStore.save(saved)
+            prefs.edit()
+                .putString("widget_title", title)
+                .putString("widget_artist", artist)
+                .putBoolean("widget_playing", isPlaying)
+                .apply()
+        }
     }
 
     private fun updateWidget() {

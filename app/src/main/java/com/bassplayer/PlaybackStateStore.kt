@@ -27,6 +27,11 @@ class PlaybackStateStore(private val prefs: SharedPreferences) {
             .apply()
     }
 
+    /** Cheap mode-only save for shuffle/repeat toggles. */
+    fun saveModes(shuffle: Boolean, repeatMode: Int) {
+        prefs.edit().putBoolean("saved_shuffle", shuffle).putInt("saved_repeat", repeatMode).apply()
+    }
+
     fun load(): SavedPlayback? {
         fun longs(key: String): List<Long> {
             val raw = prefs.getString(key, null) ?: return emptyList()

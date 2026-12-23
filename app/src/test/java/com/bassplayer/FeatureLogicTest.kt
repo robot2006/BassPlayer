@@ -51,6 +51,19 @@ class FeatureLogicTest {
         assertTrue(fresh.reshuffleEachRound)
     }
 
+    @Test fun shuffleTogglePreservesPlayedAndCurrentPrefix() {
+        val artists = listOf("A", "B", "C", "D", "E", "F")
+        val order = listOf(2, 0, 4, 1, 5, 3)
+        repeat(50) { seed ->
+            val shuffled = QueueLogic.toggleShuffleOrder(artists, order, orderPosition = 2, enabled = true, smart = true, random = Random(seed))
+            assertEquals(order.take(3), shuffled.take(3))
+            assertEquals(order.toSet(), shuffled.toSet())
+            val unshuffled = QueueLogic.toggleShuffleOrder(artists, shuffled, orderPosition = 2, enabled = false, smart = false, random = Random(seed))
+            assertEquals(order.take(3), unshuffled.take(3))
+            assertEquals(listOf(1, 3, 5), unshuffled.drop(3))
+        }
+    }
+
     @Test fun queueMoveAndRemoveRespectCurrent() {
         val order = listOf(0, 1, 2, 3)
         assertEquals(listOf(0, 3, 1, 2), QueueLogic.move(order, 3, 1, lockedThroughPosition = 0))
