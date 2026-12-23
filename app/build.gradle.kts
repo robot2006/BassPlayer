@@ -75,16 +75,3 @@ dependencies {
 
 
 
-val printLintErrors = tasks.register("printLintErrors") {
-    doLast {
-        val report = layout.buildDirectory.file("reports/lint-results-debug.txt").get().asFile
-        if (report.exists()) {
-            report.readLines().filter { it.contains("Error:") }.take(20).forEach { line ->
-                println("::error title=Lint::$line")
-            }
-        } else {
-            println("::error title=Lint::No lint report found")
-        }
-    }
-}
-tasks.configureEach { if (name.startsWith("lint")) finalizedBy(printLintErrors) }

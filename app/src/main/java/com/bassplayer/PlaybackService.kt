@@ -216,6 +216,7 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
             if (newOrderPosition in order.indices) orderPosition = newOrderPosition
             onSongChanged()
         }
+        @SuppressLint("UnsafeOptInUsageError")
         override fun onMetadata(metadata: androidx.media3.common.Metadata) {
             val song = currentSong ?: return
             if (loudnessCache.get(song.id) != null) return
