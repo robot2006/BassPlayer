@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widgetRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_player_panel"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:padding="12dp">
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical">
+        <TextView
+            android:id="@+id/widgetTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Bass Player"
+            android:textColor="@color/text"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+        <TextView
+            android:id="@+id/widgetArtist"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/subtext"
+            android:textSize="12sp" />
+    </LinearLayout>
+    <ImageButton
+        android:id="@+id/widgetPrev"
+        android:layout_width="42dp"
+        android:layout_height="42dp"
+        android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:contentDescription="Previous"
+        android:padding="9dp"
+        android:src="@drawable/ic_prev"
+        android:tint="@color/text" />
+    <ImageButton
+        android:id="@+id/widgetPlay"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:background="@drawable/bg_play_button"
+        android:contentDescription="Play or pause"
+        android:padding="12dp"
+        android:src="@drawable/ic_play"
+        android:tint="@color/black" />
+    <ImageButton
+        android:id="@+id/widgetNext"
+        android:layout_width="42dp"
+        android:layout_height="42dp"
+        android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:contentDescription="Next"
+        android:padding="9dp"
+        android:src="@drawable/ic_next"
+        android:tint="@color/text" />
+</LinearLayout>
