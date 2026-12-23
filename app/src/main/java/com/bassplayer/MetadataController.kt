@@ -55,7 +55,7 @@ class MetadataController(
                 val writes = candidates.map { (song, artist, albumArtist) ->
                     song.uri to ContentValues().apply {
                         artist?.let { put(MediaStore.Audio.Media.ARTIST, it) }
-                        albumArtist?.let { put(MediaStore.Audio.Media.ALBUM_ARTIST, it) }
+                        albumArtist?.let { put("album_artist", it) }
                     }
                 }
                 requestMetadataWrite(writes)
@@ -68,7 +68,7 @@ class MetadataController(
             if (!song.artistMissing && !song.albumArtistMissing) return@mapNotNull null
             song.uri to ContentValues().apply {
                 if (song.artistMissing) put(MediaStore.Audio.Media.ARTIST, parsed.artist)
-                if (song.albumArtistMissing) put(MediaStore.Audio.Media.ALBUM_ARTIST, parsed.albumArtist)
+                if (song.albumArtistMissing) put("album_artist", parsed.albumArtist)
             }
         }
         if (writes.isNotEmpty()) requestMetadataWrite(writes)
@@ -124,7 +124,7 @@ class MetadataController(
     fun writeMp3Tags(uri: android.net.Uri, values: ContentValues): Boolean {
         val fields = buildMap {
             values.getAsString(MediaStore.Audio.Media.ARTIST)?.let { put("artist", it) }
-            values.getAsString(MediaStore.Audio.Media.ALBUM_ARTIST)?.let { put("album_artist", it) }
+            values.getAsString("album_artist")?.let { put("album_artist", it) }
             values.getAsString(MediaStore.Audio.Media.TITLE)?.let { put("title", it) }
             values.getAsString(MediaStore.Audio.Media.ALBUM)?.let { put("album", it) }
         }

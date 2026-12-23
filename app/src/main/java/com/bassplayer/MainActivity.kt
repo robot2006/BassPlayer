@@ -789,7 +789,7 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
                 val values = ContentValues().apply {
                     put(MediaStore.Audio.Media.TITLE, fields[0].second.text.toString().trim())
                     put(MediaStore.Audio.Media.ARTIST, fields[1].second.text.toString().trim())
-                    put(MediaStore.Audio.Media.ALBUM_ARTIST, fields[2].second.text.toString().trim())
+                    put("album_artist", fields[2].second.text.toString().trim())
                     put(MediaStore.Audio.Media.ALBUM, fields[3].second.text.toString().trim())
                 }
                 requestMetadataWrite(listOf(song.uri to values))
