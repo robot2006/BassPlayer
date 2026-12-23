@@ -140,7 +140,7 @@ class MetadataController(
             val path = activity.contentResolver.query(uri, arrayOf(MediaStore.Audio.Media.DATA), null, null, null)?.use { cursor ->
                 if (cursor.moveToFirst()) cursor.getString(0) else null
             }
-            if (!path.isNullOrBlank()) android.media.MediaScannerConnection.scanFile(this, arrayOf(path), null, null)
+            if (!path.isNullOrBlank()) android.media.MediaScannerConnection.scanFile(activity, arrayOf(path), null, null)
         } catch (_: Exception) { }
     }
 

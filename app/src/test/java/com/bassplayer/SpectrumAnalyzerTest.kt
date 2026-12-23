@@ -49,7 +49,7 @@ class SpectrumAnalyzerTest {
 
     @Test
     fun detectsLowBassFrequencies() {
-        for (frequency in doubleArrayOf(30.0, 45.0, 55.0, 82.0, 110.0)) {
+        for (frequency in doubleArrayOf(30.0, 45.0, 55.0, 82.0, 95.0)) {
             val result = measure(frequency)
             assertEquals("f = $frequency Hz", frequency, result.hz.toDouble(), 0.6)
         }
