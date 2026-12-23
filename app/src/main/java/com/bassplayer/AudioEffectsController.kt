@@ -20,12 +20,18 @@ class AudioEffectsController {
     private var settings = PlayerSettings()
     private var normalizationGainDb = 0f
     private var duckFactor = 1f
+    private var appliedEqPreset: EqPreset? = null
+    private var appliedSubBoost: Int? = null
+    private var appliedLoudnessMb: Int? = null
+    private var appliedLimiterEnabled: Boolean? = null
 
     fun attach(audioSessionId: Int, newSettings: PlayerSettings) {
         if (audioSessionId == 0) return
         if (audioSessionId != sessionId) {
             release()
             sessionId = audioSessionId
+            appliedEqPreset = null; appliedSubBoost = null
+            appliedLoudnessMb = null; appliedLimiterEnabled = null
             try { equalizer = Equalizer(0, audioSessionId) } catch (_: Exception) { }
             try { bassBoost = BassBoost(0, audioSessionId) } catch (_: Exception) { }
             try { loudness = LoudnessEnhancer(audioSessionId) } catch (_: Exception) { }
@@ -68,6 +74,7 @@ class AudioEffectsController {
     }
 
     private fun applyEqualizer() {
+        if (appliedEqPreset == settings.eqPreset) return
         val eq = equalizer ?: return
         try {
             val bands = eq.numberOfBands.toInt()
@@ -79,15 +86,18 @@ class AudioEffectsController {
                 eq.setBandLevel(band.toShort(), levelMb.toShort())
             }
             eq.enabled = settings.eqPreset != EqPreset.FLAT
+            appliedEqPreset = settings.eqPreset
         } catch (_: Exception) { }
     }
 
     private fun applyBassBoost() {
         val hasLimiter = dynamics != null
         val safeSubBoost = if (hasLimiter) settings.subBoost else minOf(settings.subBoost, 550)
+        if (appliedSubBoost == safeSubBoost) return
         try {
             bassBoost?.setStrength(safeSubBoost.coerceIn(0, 1000).toShort())
             bassBoost?.enabled = safeSubBoost > 0
+            appliedSubBoost = safeSubBoost
         } catch (_: Exception) { }
     }
 
@@ -96,8 +106,10 @@ class AudioEffectsController {
             val positiveMb = if (settings.normalization && normalizationGainDb > 0f) {
                 (normalizationGainDb * 100f).toInt()
             } else 0
+            if (appliedLoudnessMb == positiveMb) return
             loudness?.setTargetGain(positiveMb.coerceIn(0, 800))
             loudness?.enabled = positiveMb > 0
+            appliedLoudnessMb = positiveMb
         } catch (_: Exception) { }
     }
 
@@ -106,6 +118,7 @@ class AudioEffectsController {
         val processor = dynamics ?: return
         try {
             val enabled = settings.subBoost > 0 || settings.eqPreset != EqPreset.FLAT || settings.normalization
+            if (appliedLimiterEnabled == enabled) return
             for (channel in 0..1) {
                 val limiter = DynamicsProcessing.Limiter(
                     enabled, true, 0, 1f, 60f, 10f, -1f, 0f
@@ -113,6 +126,7 @@ class AudioEffectsController {
                 processor.setLimiterByChannelIndex(channel, limiter)
             }
             processor.enabled = enabled
+            appliedLimiterEnabled = enabled
         } catch (_: Exception) { }
     }
 
@@ -121,5 +135,7 @@ class AudioEffectsController {
             try { effect?.release() } catch (_: Exception) { }
         }
         equalizer = null; bassBoost = null; loudness = null; dynamics = null; sessionId = 0
+        appliedEqPreset = null; appliedSubBoost = null
+        appliedLoudnessMb = null; appliedLimiterEnabled = null
     }
 }

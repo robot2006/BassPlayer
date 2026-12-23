@@ -12,28 +12,54 @@ object ArtistNames {
 
 object SmartShuffle {
     /**
-     * Returns queue indices with [currentIndex] first. When smart mode is on,
-     * greedily avoids the same primary artist back-to-back whenever possible.
+     * Returns queue indices with [currentIndex] first. Artist names are parsed
+     * once and remaining tracks are bucketed, so toggling shuffle on a large
+     * library does not repeatedly run regexes or rescan every remaining track.
      */
     fun order(artists: List<String>, currentIndex: Int, smart: Boolean, random: Random = Random.Default): List<Int> {
         if (artists.isEmpty()) return emptyList()
         val current = currentIndex.coerceIn(artists.indices)
-        val remaining = artists.indices.filter { it != current }.shuffled(random).toMutableList()
-        if (!smart) return listOf(current) + remaining
-        val result = mutableListOf(current)
-        var lastArtist = ArtistNames.primary(artists[current])
-        while (remaining.isNotEmpty()) {
-            val preferred = remaining.filter { ArtistNames.primary(artists[it]) != lastArtist }
-            val pool = if (preferred.isNotEmpty()) preferred else remaining
-            // Prefer artists with more remaining tracks early; this makes a
-            // no-adjacent-artist ordering much more likely for uneven libraries.
-            val counts = pool.groupingBy { ArtistNames.primary(artists[it]) }.eachCount()
-            val maxCount = counts.values.maxOrNull() ?: 0
-            val best = pool.filter { counts[ArtistNames.primary(artists[it])] == maxCount }
-            val next = best.random(random)
-            remaining.remove(next)
-            result += next
-            lastArtist = ArtistNames.primary(artists[next])
+        val remaining = artists.indices.filter { it != current }
+        return listOf(current) + orderFuture(artists, remaining, artists[current], smart, random)
+    }
+
+    /** Orders only [futureIndices]; the audible track is not part of the result. */
+    fun orderFuture(
+        artists: List<String>,
+        futureIndices: List<Int>,
+        previousArtist: String?,
+        smart: Boolean,
+        random: Random = Random.Default
+    ): List<Int> {
+        if (futureIndices.size <= 1) return futureIndices.toList()
+        if (!smart) return futureIndices.shuffled(random)
+
+        val buckets = LinkedHashMap<String, ArrayDeque<Int>>()
+        for (index in futureIndices.shuffled(random)) {
+            val artist = ArtistNames.primary(artists.getOrElse(index) { "" })
+            buckets.getOrPut(artist) { ArrayDeque() }.addLast(index)
+        }
+        val result = ArrayList<Int>(futureIndices.size)
+        var lastArtist = previousArtist?.let { ArtistNames.primary(it) }
+        while (result.size < futureIndices.size) {
+            var bestArtist: String? = null
+            var bestSize = -1
+            var fallbackArtist: String? = null
+            var fallbackSize = -1
+            for ((artist, bucket) in buckets) {
+                if (bucket.isEmpty()) continue
+                if (bucket.size > fallbackSize) {
+                    fallbackArtist = artist
+                    fallbackSize = bucket.size
+                }
+                if (artist != lastArtist && bucket.size > bestSize) {
+                    bestArtist = artist
+                    bestSize = bucket.size
+                }
+            }
+            val chosen = bestArtist ?: fallbackArtist ?: break
+            result += buckets.getValue(chosen).removeFirst()
+            lastArtist = chosen
         }
         return result
     }
@@ -43,7 +69,8 @@ object SmartShuffle {
         // Guarantee: a new round never starts with the track that just ended.
         val starters = artists.indices.filter { it != previousLastIndex }
         val preferred = if (smart && previousLastIndex in artists.indices) {
-            starters.filter { ArtistNames.primary(artists[it]) != ArtistNames.primary(artists[previousLastIndex]) }
+            val previousArtist = ArtistNames.primary(artists[previousLastIndex])
+            starters.filter { ArtistNames.primary(artists[it]) != previousArtist }
         } else starters
         val start = (preferred.ifEmpty { starters }).random(random)
         return order(artists, start, smart, random)
@@ -59,6 +86,31 @@ object QueueLogic {
     fun removeAt(order: List<Int>, position: Int, lockedThroughPosition: Int): List<Int> {
         if (position !in order.indices || position <= lockedThroughPosition) return order
         return order.filterIndexed { index, _ -> index != position }
+    }
+
+    /**
+     * Shuffle toggle order: played tracks and the current track keep their
+     * exact positions. Only future tracks change, so ExoPlayer never needs
+     * its current MediaItem reset or re-prepared.
+     */
+    fun toggleShuffleOrder(
+        artists: List<String>,
+        order: List<Int>,
+        orderPosition: Int,
+        enabled: Boolean,
+        smart: Boolean,
+        random: Random = Random.Default
+    ): List<Int> {
+        if (order.isEmpty() || orderPosition !in order.indices) return order
+        val prefix = order.subList(0, orderPosition + 1).toList()
+        val future = order.subList(orderPosition + 1, order.size).toList()
+        if (future.size <= 1) return order
+        val reorderedFuture = if (enabled) {
+            SmartShuffle.orderFuture(artists, future, artists.getOrNull(order[orderPosition]), smart, random)
+        } else {
+            future.sorted()
+        }
+        return prefix + reorderedFuture
     }
 
     /**

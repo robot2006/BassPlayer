@@ -90,6 +90,10 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
     private var bound = false
     private var currentSongId = -1L
     private var lastSnapshot: PlaybackService.PlaybackSnapshot? = null
+    private var lastPlayIcon: Int? = null
+    private var lastShuffleMode: Boolean? = null
+    private var lastRepeatMode: Int? = null
+    private var lastFavoriteUiKey: String? = null
 
     private var analyzer: SpectrumAnalyzer? = null
     private var analyzerGeneration = 0
@@ -1032,10 +1036,14 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
     override fun onProgress(positionMs: Long, durationMs: Long) {
         if (isSeeking) return
         if (!::seekBar.isInitialized) return
-        seekBar.max = durationMs.toInt().coerceAtLeast(1)
-        seekBar.progress = positionMs.toInt().coerceIn(0, seekBar.max)
-        currentTime.text = formatTime(positionMs)
-        totalTime.text = formatTime(durationMs)
+        val max = durationMs.toInt().coerceAtLeast(1)
+        if (seekBar.max != max) seekBar.max = max
+        val progress = positionMs.toInt().coerceIn(0, max)
+        if (seekBar.progress != progress) seekBar.progress = progress
+        val currentLabel = formatTime(positionMs)
+        if (currentTime.text != currentLabel) currentTime.text = currentLabel
+        val totalLabel = formatTime(durationMs)
+        if (totalTime.text != totalLabel) totalTime.text = totalLabel
     }
 
     override fun onError(message: String) {
@@ -1059,25 +1067,29 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
             return
         }
 
-        playerPanel.visibility = View.VISIBLE
+        if (playerPanel.visibility != View.VISIBLE) playerPanel.visibility = View.VISIBLE
         val subtitle = if (song.album.isNotBlank()) {
             "${song.artist} · ${song.album}"
         } else {
             song.artist
         }
-        nowTitle.text = song.title
-        nowArtist.text = subtitle
-        genreText.text = song.genre
-        bigTitle.text = song.title
-        bigArtist.text = subtitle
+        if (nowTitle.text != song.title) nowTitle.text = song.title
+        if (nowArtist.text != subtitle) nowArtist.text = subtitle
+        if (genreText.text != song.genre) genreText.text = song.genre
+        if (bigTitle.text != song.title) bigTitle.text = song.title
+        if (bigArtist.text != subtitle) bigArtist.text = subtitle
         updateFavoriteUi(song)
 
         val duration = if (state.durationMs > 0) state.durationMs else song.durationMs
-        totalTime.text = formatTime(duration)
+        val totalLabel = formatTime(duration)
+        if (totalTime.text != totalLabel) totalTime.text = totalLabel
         if (!isSeeking) {
-            seekBar.max = duration.toInt().coerceAtLeast(1)
-            seekBar.progress = state.positionMs.toInt().coerceIn(0, seekBar.max)
-            currentTime.text = formatTime(state.positionMs)
+            val max = duration.toInt().coerceAtLeast(1)
+            if (seekBar.max != max) seekBar.max = max
+            val progress = state.positionMs.toInt().coerceIn(0, max)
+            if (seekBar.progress != progress) seekBar.progress = progress
+            val currentLabel = formatTime(state.positionMs)
+            if (currentTime.text != currentLabel) currentTime.text = currentLabel
         }
 
         if (currentSongId != song.id) {
@@ -1097,7 +1109,7 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
 
         if (isExpanded) {
             startAnalyzer()
-            if (!state.isPlaying && state.isPrepared) {
+            if (!state.isPlaying && state.isPrepared && hzText.text != "--.-- Hz") {
                 analyzer?.reset()
                 hzText.text = "--.-- Hz"
                 noteText.text = s("Megállítva", "Paused")
@@ -1107,6 +1119,8 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
 
     private fun updatePlayIcon(isPlaying: Boolean) {
         val icon = if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play
+        if (lastPlayIcon == icon) return
+        lastPlayIcon = icon
         playBtn.setImageResource(icon)
         playBtnExpanded.setImageResource(icon)
         playBtn.contentDescription = if (isPlaying) s("Szünet", "Pause") else s("Lejátszás", "Play")
@@ -1114,42 +1128,34 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
     }
 
     private fun updatePlaybackModes(state: PlaybackService.PlaybackSnapshot) {
-        shuffleBtn.setColorFilter(
-            ContextCompat.getColor(
-                this,
-                if (state.shuffle) R.color.green_bright else R.color.subtext
+        if (lastShuffleMode != state.shuffle) {
+            lastShuffleMode = state.shuffle
+            shuffleBtn.setColorFilter(
+                ContextCompat.getColor(this, if (state.shuffle) R.color.green_bright else R.color.subtext)
             )
-        )
-
-        repeatBtn.setImageResource(
-            if (state.repeatMode == PlaybackService.REPEAT_ONE) {
-                R.drawable.ic_repeat_one
-            } else {
-                R.drawable.ic_repeat
-            }
-        )
-        repeatBtn.setColorFilter(
-            ContextCompat.getColor(
-                this,
-                if (state.repeatMode == PlaybackService.REPEAT_OFF) {
-                    R.color.subtext
-                } else {
-                    R.color.green_bright
-                }
+        }
+        if (lastRepeatMode != state.repeatMode) {
+            lastRepeatMode = state.repeatMode
+            repeatBtn.setImageResource(
+                if (state.repeatMode == PlaybackService.REPEAT_ONE) R.drawable.ic_repeat_one else R.drawable.ic_repeat
             )
-        )
+            repeatBtn.setColorFilter(
+                ContextCompat.getColor(
+                    this,
+                    if (state.repeatMode == PlaybackService.REPEAT_OFF) R.color.subtext else R.color.green_bright
+                )
+            )
+        }
     }
 
     private fun updateFavoriteUi(song: Song?) {
         val favorite = song != null && favorites.contains(song.id)
-        favBtn.setImageResource(
-            if (favorite) R.drawable.ic_star_filled else R.drawable.ic_star
-        )
+        val key = "${song?.id}|$favorite"
+        if (lastFavoriteUiKey == key) return
+        lastFavoriteUiKey = key
+        favBtn.setImageResource(if (favorite) R.drawable.ic_star_filled else R.drawable.ic_star)
         favBtn.setColorFilter(
-            ContextCompat.getColor(
-                this,
-                if (favorite) R.color.green_bright else R.color.text
-            )
+            ContextCompat.getColor(this, if (favorite) R.color.green_bright else R.color.text)
         )
     }
 
