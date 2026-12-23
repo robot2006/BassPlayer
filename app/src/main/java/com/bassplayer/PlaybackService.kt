@@ -513,6 +513,7 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
         notifyState()
     }
 
+    @SuppressLint("UnsafeOptInUsageError")
     fun snapshot(): PlaybackSnapshot {
         val sessionId = try { player?.audioSessionId ?: 0 } catch (_: Exception) { 0 }
         return PlaybackSnapshot(
@@ -820,6 +821,7 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
         }
     }
 
+    @SuppressLint("UnsafeOptInUsageError")
     private fun attachEffects() {
         val sessionId = try { player?.audioSessionId ?: 0 } catch (_: Exception) { 0 }
         if (sessionId != 0) {
