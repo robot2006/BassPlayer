@@ -73,3 +73,14 @@ dependencies {
     testImplementation("org.mockito:mockito-core:5.11.0")
 }
 
+
+tasks.named("lintDebug") {
+    doLast {
+        val report = layout.buildDirectory.file("reports/lint-results-debug.txt").get().asFile
+        if (report.exists()) {
+            report.readLines().filter { it.contains("Error:") }.take(20).forEach { line ->
+                println("::error title=Lint::$line")
+            }
+        }
+    }
+}
