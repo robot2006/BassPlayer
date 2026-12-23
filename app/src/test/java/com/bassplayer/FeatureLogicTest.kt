@@ -44,6 +44,10 @@ class FeatureLogicTest {
         assertEquals(order, QueueLogic.move(order, 0, 2, lockedThroughPosition = 0))
         assertEquals(listOf(0, 1, 3), QueueLogic.removeAt(order, 2, lockedThroughPosition = 0))
         assertEquals(order, QueueLogic.removeAt(order, 0, lockedThroughPosition = 0))
+        assertTrue(QueueLogic.isValidReorder(order, listOf(0, 3, 1, 2), lockedThroughPosition = 0))
+        assertFalse(QueueLogic.isValidReorder(order, listOf(1, 0, 2, 3), lockedThroughPosition = 0))
+        assertFalse(QueueLogic.isValidReorder(order, listOf(0, 1, 2, 2), lockedThroughPosition = 0))
+        assertFalse(QueueLogic.isValidReorder(order, listOf(0, 1, 2), lockedThroughPosition = 0))
     }
 
     @Test fun playlistStoreRoundTrip() {

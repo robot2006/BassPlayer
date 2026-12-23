@@ -23,6 +23,7 @@ object AlbumArtLoader {
     }
     private val executor = Executors.newFixedThreadPool(3)
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val inFlight = mutableMapOf<String, MutableList<(Bitmap?) -> Unit>>()
 
     private fun key(song: Song, size: Int): String = "${song.id}@$size"
 
@@ -35,11 +36,20 @@ object AlbumArtLoader {
             return
         }
 
+        synchronized(inFlight) {
+            val waiting = inFlight[cacheKey]
+            if (waiting != null) {
+                waiting += callback
+                return
+            }
+            inFlight[cacheKey] = mutableListOf(callback)
+        }
         val appContext = context.applicationContext
         executor.execute {
             val bitmap = decode(appContext, song, size)
             if (bitmap != null) cache.put(cacheKey, bitmap)
-            mainHandler.post { callback(bitmap) }
+            val callbacks = synchronized(inFlight) { inFlight.remove(cacheKey).orEmpty() }
+            mainHandler.post { callbacks.forEach { it(bitmap) } }
         }
     }
 
@@ -96,8 +106,15 @@ object AlbumArtLoader {
                     Uri.parse("content://media/external/audio/albumart"),
                     song.albumId
                 )
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 resolver.openInputStream(albumUri)?.use { stream ->
-                    val bitmap = BitmapFactory.decodeStream(stream)
+                    BitmapFactory.decodeStream(stream, null, bounds)
+                }
+                val options = BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, size)
+                }
+                resolver.openInputStream(albumUri)?.use { stream ->
+                    val bitmap = BitmapFactory.decodeStream(stream, null, options)
                     if (bitmap != null) return scaleDown(bitmap, size)
                 }
             } catch (_: Exception) {
@@ -110,13 +127,28 @@ object AlbumArtLoader {
             val bytes = retriever.embeddedPicture
             retriever.release()
             if (bytes != null) {
-                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                val options = BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, size)
+                }
+                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
                 if (bitmap != null) return scaleDown(bitmap, size)
             }
         } catch (_: Exception) {
         }
 
         return null
+    }
+
+    private fun sampleSize(width: Int, height: Int, maxSize: Int): Int {
+        var sample = 1
+        var longest = maxOf(width, height)
+        while (longest / 2 >= maxSize && sample < 32) {
+            longest /= 2
+            sample *= 2
+        }
+        return sample
     }
 
     private fun scaleDown(bitmap: Bitmap, maxSize: Int): Bitmap {

@@ -174,16 +174,18 @@
         <TextView
             android:id="@+id/shufflePlayBtn"
             android:layout_width="match_parent"
-            android:layout_height="46dp"
+            android:layout_height="40dp"
             android:layout_marginStart="20dp"
             android:layout_marginEnd="20dp"
             android:layout_marginBottom="10dp"
-            android:background="@drawable/bg_play_button"
+            android:background="@drawable/bg_search"
+            android:drawableStart="@drawable/ic_shuffle"
+            android:drawablePadding="8dp"
+            android:drawableTint="@color/green_bright"
             android:gravity="center"
             android:text="Véletlen lejátszás"
-            android:textColor="@color/black"
-            android:textSize="15sp"
-            android:textStyle="bold" />
+            android:textColor="@color/text"
+            android:textSize="12sp" />
 
         <FrameLayout
             android:layout_width="match_parent"

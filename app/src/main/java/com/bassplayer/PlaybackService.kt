@@ -74,6 +74,7 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
         fun snapshot(): PlaybackSnapshot = this@PlaybackService.snapshot()
         fun applySettings(settings: PlayerSettings) = this@PlaybackService.applySettings(settings)
         fun moveQueueItem(fromPosition: Int, toPosition: Int) = this@PlaybackService.moveQueueItem(fromPosition, toPosition)
+        fun reorderQueue(newOrder: List<Int>) = this@PlaybackService.reorderQueue(newOrder)
         fun removeQueueItem(position: Int) = this@PlaybackService.removeQueueItem(position)
         fun playQueuePosition(position: Int) = this@PlaybackService.playQueuePosition(position)
         fun setSleepTimer(minutes: Int) = this@PlaybackService.setSleepTimer(minutes)
@@ -410,16 +411,56 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
         val newOrder = QueueLogic.move(order, fromPosition, toPosition, orderPosition)
         if (newOrder == order) return
         order = newOrder
-        rebuildPlayerItems(currentPosition(), wantsPlay)
-        persistState(currentPosition()); notifyState()
+        syncFuturePlayerItems()
+        persistState(currentPosition())
+    }
+
+    fun reorderQueue(newOrder: List<Int>) {
+        if (!QueueLogic.isValidReorder(order, newOrder, orderPosition)) return
+        if (newOrder == order) return
+        order = newOrder
+        syncFuturePlayerItems()
+        persistState(currentPosition())
     }
 
     fun removeQueueItem(position: Int) {
         val newOrder = QueueLogic.removeAt(order, position, orderPosition)
         if (newOrder == order) return
         order = newOrder
-        rebuildPlayerItems(currentPosition(), wantsPlay)
+        syncFuturePlayerItems()
         persistState(currentPosition()); notifyState()
+    }
+
+    /**
+     * Replace only the items after the currently playing track. The current
+     * MediaItem is never reset or re-prepared, so reordering cannot make the
+     * audible track stutter. Falls back to a rebuild only if the player
+     * timeline no longer matches the queue state.
+     */
+    private fun syncFuturePlayerItems() {
+        val current = player ?: return
+        if (fadePlayer != null) cancelFade()
+        val expectedCurrentIndex = orderPosition - playerOrderOffset
+        val currentId = currentSong?.id?.toString()
+        val timelineMatches = expectedCurrentIndex in 0 until current.mediaItemCount &&
+            current.currentMediaItemIndex == expectedCurrentIndex &&
+            current.currentMediaItem?.mediaId == currentId
+        if (!timelineMatches) {
+            rebuildPlayerItems(currentPosition(), wantsPlay)
+            return
+        }
+        val futureItems = order.drop(orderPosition + 1).mapNotNull { queueIndex ->
+            queue.getOrNull(queueIndex)?.let { mediaItem(it) }
+        }
+        try {
+            current.replaceMediaItems(
+                expectedCurrentIndex + 1,
+                current.mediaItemCount,
+                futureItems
+            )
+        } catch (_: Exception) {
+            rebuildPlayerItems(currentPosition(), wantsPlay)
+        }
     }
 
     fun playQueuePosition(position: Int) {
@@ -477,7 +518,7 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
             order = if (enabled) SmartShuffle.order(queue.map { it.artist }, currentIndex, settings.smartShuffle)
             else queue.indices.toList()
             orderPosition = order.indexOf(currentIndex).coerceAtLeast(0)
-            rebuildPlayerItems(position, wantsPlay)
+            syncFuturePlayerItems()
         }
         persistState(currentPosition()); notifyState()
     }

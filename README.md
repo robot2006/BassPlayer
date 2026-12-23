@@ -33,7 +33,7 @@ BassPlayer plays music stored on your Android device. It works offline and has n
 - Equalizer presets for PartyBox, headphones and car, sub-bass boost with a limiter, and loudness normalization.
 - Gapless playback, adjustable crossfade up to 12 seconds, smart shuffle that avoids the same artist back-to-back, and optional reshuffle after every round.
 - Offline BPM, musical key/Camelot and bass-intensity analysis with caching.
-- Up-next queue with reordering and removal, recently played and most played lists, and smart playlists by genre, BPM or bass intensity.
+- Up-next queue with thumbnails, dotted-handle or long-press drag reordering, and removal, recently played and most played lists, and smart playlists by genre, BPM or bass intensity.
 - M3U playlist import/export and JSON backup/restore for favorites, playlists, history and settings.
 - Home-screen widget, Android Auto media browsing, sleep timer, and resume where you left off.
 - Hungarian and English interface. The initial language follows the device language and your choice is remembered.
@@ -87,7 +87,7 @@ A BassPlayer a telefonodon tárolt zenéket játssza le. Offline működik, ninc
 - Equalizer preset-ek PartyBoxhoz, fejhallgatóhoz és autóhoz, sub-bass boost limiterrel, valamint hangerőkiegyenlítés.
 - Gapless lejátszás, legfeljebb 12 másodperces crossfade, okos shuffle ugyanazon előadó egymás utáni ismétlése nélkül, és opcionális újrakeverés minden kör végén.
 - Offline BPM-, hangnem/Camelot- és basszusintenzitás-elemzés gyorsítótárazással.
-- Következő számok sora átrendezéssel és törléssel, legutóbb és legtöbbet játszott listák, okos listák műfaj, BPM vagy basszusintenzitás alapján.
+- Következő számok sora borítóképekkel, pontozott fogantyús vagy hosszú nyomásos húzással átrendezhetően, törléssel, legutóbb és legtöbbet játszott listák, okos listák műfaj, BPM vagy basszusintenzitás alapján.
 - M3U lejátszási lista import/export, valamint JSON mentés és visszaállítás kedvencekhez, listákhoz, előzményekhez és beállításokhoz.
 - Kezdőképernyő widget, Android Auto böngészés, alvásidőzítő és folytatás onnan, ahol abbahagytad.
 - Magyar és angol kezelőfelület. Első indításkor a telefon nyelvét követi, a választást pedig megjegyzi.
