@@ -3,7 +3,9 @@ package com.bassplayer
 import android.media.audiofx.BassBoost
 import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
 import android.os.Build
+import kotlin.math.pow
 
 /**
  * Session audio effects. The limiter is DynamicsProcessing on Android 9+;
@@ -13,8 +15,10 @@ class AudioEffectsController {
     private var sessionId = 0
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
+    private var loudness: LoudnessEnhancer? = null
     private var dynamics: DynamicsProcessing? = null
     private var settings = PlayerSettings()
+    private var normalizationGainDb = 0f
     private var duckFactor = 1f
 
     fun attach(audioSessionId: Int, newSettings: PlayerSettings) {
@@ -24,6 +28,7 @@ class AudioEffectsController {
             sessionId = audioSessionId
             try { equalizer = Equalizer(0, audioSessionId) } catch (_: Exception) { }
             try { bassBoost = BassBoost(0, audioSessionId) } catch (_: Exception) { }
+            try { loudness = LoudnessEnhancer(audioSessionId) } catch (_: Exception) { }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 try {
                     val config = DynamicsProcessing.Config.Builder(
@@ -34,13 +39,19 @@ class AudioEffectsController {
                 } catch (_: Exception) { dynamics = null }
             }
         }
-        apply(newSettings)
+        apply(newSettings, normalizationGainDb)
     }
 
-    fun apply(newSettings: PlayerSettings) {
+    /**
+     * Normalization is independent of the EQ preset: with EQ Off the
+     * equalizer stays disabled, but the loudness gain still applies.
+     */
+    fun apply(newSettings: PlayerSettings, gainDb: Float = normalizationGainDb) {
         settings = newSettings
+        normalizationGainDb = gainDb.coerceIn(-12f, 8f)
         applyEqualizer()
         applyBassBoost()
+        applyLoudness()
         applyLimiter()
     }
 
@@ -48,7 +59,13 @@ class AudioEffectsController {
         duckFactor = factor.coerceIn(0f, 1f)
     }
 
-    fun playerVolume(): Float = duckFactor.coerceIn(0f, 1f)
+    /** Player volume includes ducking and negative normalization gain. */
+    fun playerVolume(): Float {
+        val negativeGain = if (settings.normalization && normalizationGainDb < 0f) {
+            10.0.pow(normalizationGainDb / 20.0).toFloat()
+        } else 1f
+        return (duckFactor * negativeGain).coerceIn(0f, 1f)
+    }
 
     private fun applyEqualizer() {
         val eq = equalizer ?: return
@@ -74,11 +91,21 @@ class AudioEffectsController {
         } catch (_: Exception) { }
     }
 
+    private fun applyLoudness() {
+        try {
+            val positiveMb = if (settings.normalization && normalizationGainDb > 0f) {
+                (normalizationGainDb * 100f).toInt()
+            } else 0
+            loudness?.setTargetGain(positiveMb.coerceIn(0, 800))
+            loudness?.enabled = positiveMb > 0
+        } catch (_: Exception) { }
+    }
+
     private fun applyLimiter() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
         val processor = dynamics ?: return
         try {
-            val enabled = settings.subBoost > 0 || settings.eqPreset != EqPreset.FLAT
+            val enabled = settings.subBoost > 0 || settings.eqPreset != EqPreset.FLAT || settings.normalization
             for (channel in 0..1) {
                 val limiter = DynamicsProcessing.Limiter(
                     enabled, true, 0, 1f, 60f, 10f, -1f, 0f
@@ -90,9 +117,9 @@ class AudioEffectsController {
     }
 
     fun release() {
-        listOf(equalizer, bassBoost, dynamics).forEach { effect ->
+        listOf(equalizer, bassBoost, loudness, dynamics).forEach { effect ->
             try { effect?.release() } catch (_: Exception) { }
         }
-        equalizer = null; bassBoost = null; dynamics = null; sessionId = 0
+        equalizer = null; bassBoost = null; loudness = null; dynamics = null; sessionId = 0
     }
 }

@@ -641,7 +641,7 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
 
     private fun exportBackup(uri: android.net.Uri) {
         try {
-            val extra = prefs.all.filterKeys { it !in setOf("favorite_ids", "user_playlists_v1", "play_history_v1", "loudness_normalization") && !it.startsWith("track_analysis") }
+            val extra = prefs.all.filterKeys { it !in setOf("favorite_ids", "user_playlists_v1", "play_history_v1", "loudness_normalization") && !it.startsWith("track_analysis") && !it.startsWith(LoudnessGainCache.KEY_PREFIX) }
             val text = BackupCodec.encode(
                 favorites.toSet(), playlistStore.all(), PlayHistoryStore(prefs).load(),
                 SettingsStore(prefs).load(), extra

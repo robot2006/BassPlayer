@@ -30,7 +30,7 @@ BassPlayer plays music stored on your Android device. It works offline and has n
 - Edit track metadata or optionally fill missing artist fields from filenames. Existing metadata is kept; cover art is not edited.
 - Live spectrum visualizer and optional bass-frequency meter.
 - The bass-frequency meter is limited to 100 Hz and shows dominant and peak frequency.
-- Equalizer presets for PartyBox, headphones and car, sub-bass boost with a limiter.
+- Equalizer presets for PartyBox, headphones and car, sub-bass boost with a limiter, and loudness normalization measured during playback (ReplayGain metadata or cached per-track gain, independent of EQ).
 - Gapless playback, adjustable crossfade up to 12 seconds, smart shuffle that avoids the same artist back-to-back, and optional reshuffle after every round.
 - Up-next queue with thumbnails, dotted-handle or long-press drag reordering, and removal, recently played and most played lists, and smart playlists by recent, most played, favorites or genre.
 - M3U playlist import/export and JSON backup/restore for favorites, playlists, history and settings.
@@ -83,7 +83,7 @@ A BassPlayer a telefonodon tárolt zenéket játssza le. Offline működik, ninc
 - Rendezés cím, előadó, album, hozzáadás dátuma vagy hossz szerint.
 - Kedvencek, keverés, ismétlés, tekerés és háttérlejátszási vezérlők.
 - Élő spektrumvizualizátor és külön ki-/bekapcsolható szubfrekvencia-mérő, domináns és csúcs frekvenciával.
-- Equalizer preset-ek PartyBoxhoz, fejhallgatóhoz és autóhoz, sub-bass boost limiterrel.
+- Equalizer preset-ek PartyBoxhoz, fejhallgatóhoz és autóhoz, sub-bass boost limiterrel, valamint hangerőkiegyenlítés lejátszás közben mérve (ReplayGain metaadat vagy számonként gyorsítótárazott erősítés, EQ-tól függetlenül).
 - Gapless lejátszás, legfeljebb 12 másodperces crossfade, okos shuffle ugyanazon előadó egymás utáni ismétlése nélkül, és opcionális újrakeverés minden kör végén.
 - Következő számok sora borítóképekkel, pontozott fogantyús vagy hosszú nyomásos húzással átrendezhetően, törléssel, legutóbb és legtöbbet játszott listák, okos listák legutóbb játszott, legtöbbet játszott, kedvencek vagy műfaj alapján.
 - M3U lejátszási lista import/export, valamint JSON mentés és visszaállítás kedvencekhez, listákhoz, előzményekhez és beállításokhoz.

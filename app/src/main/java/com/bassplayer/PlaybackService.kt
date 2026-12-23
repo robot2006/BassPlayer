@@ -108,6 +108,20 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
     private val settingsStore by lazy { SettingsStore(prefs) }
     private val stateStore by lazy { PlaybackStateStore(prefs) }
     private val historyStore by lazy { PlayHistoryStore(prefs) }
+    private val loudnessCache by lazy { LoudnessGainCache(prefs) }
+    private var normalizationGainDb = 0f
+    private val loudnessMeter = LoudnessMeter { songId, gainDb ->
+        loudnessCache.put(songId, gainDb)
+        mainHandler.post {
+            if (currentSong?.id == songId) {
+                normalizationGainDb = gainDb
+                if (settings.normalization) {
+                    effects.apply(settings, gainDb)
+                    applyVolume()
+                }
+            }
+        }
+    }
     private val notificationHelper by lazy { PlaybackNotification(this) }
     private val effects = AudioEffectsController()
     private val isEnglish: Boolean
@@ -191,6 +205,20 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
             val newOrderPosition = playerOrderOffset + current.currentMediaItemIndex
             if (newOrderPosition in order.indices) orderPosition = newOrderPosition
             onSongChanged()
+        }
+        override fun onMetadata(metadata: androidx.media3.common.Metadata) {
+            val song = currentSong ?: return
+            if (loudnessCache.get(song.id) != null) return
+            val text = buildString {
+                for (i in 0 until metadata.length()) append(metadata.get(i).toString()).append(' ')
+            }
+            val gain = LoudnessMath.parseReplayGainDb(text) ?: return
+            loudnessCache.put(song.id, gain)
+            normalizationGainDb = gain
+            if (settings.normalization) {
+                effects.apply(settings, gain)
+                applyVolume()
+            }
         }
         override fun onPlayerError(error: PlaybackException) {
             android.util.Log.e("BassPlayer", "player error ${error.errorCodeName}", error)
@@ -534,7 +562,7 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
         val oldSleep = settings.sleepTimerMinutes
         settings = newSettings
         settingsStore.save(newSettings)
-        effects.apply(settings)
+        effects.apply(settings, normalizationGainDb)
         applyVolume()
         if (newSettings.sleepTimerMinutes != oldSleep) setSleepTimer(newSettings.sleepTimerMinutes)
         notifyState()
@@ -655,6 +683,11 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
         updateMetadata(); updateSessionState(); ensureForeground(); notifyState()
         persistState(currentPosition())
         updateWidget()
+        normalizationGainDb = loudnessCache.get(song.id) ?: 0f
+        loudnessMeter.start(song.id)
+        AudioTap.loudnessSink = AudioTap.Sink(loudnessMeter::pushSamples)
+        effects.apply(settings, normalizationGainDb)
+        applyVolume()
     }
 
     private fun handleEnded() {
@@ -834,7 +867,7 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
         val sessionId = try { player?.audioSessionId ?: 0 } catch (_: Exception) { 0 }
         if (sessionId != 0) {
             effects.attach(sessionId, settings)
-            effects.apply(settings)
+            effects.apply(settings, normalizationGainDb)
         }
     }
 

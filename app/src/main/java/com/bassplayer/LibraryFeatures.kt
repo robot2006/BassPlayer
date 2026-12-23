@@ -122,6 +122,7 @@ object BackupCodec {
         root.put("settings", JSONObject()
             .put("eqPreset", settings.eqPreset.id)
             .put("subBoost", settings.subBoost)
+            .put("normalization", settings.normalization)
             .put("crossfadeSeconds", settings.crossfadeSeconds)
             .put("smartShuffle", settings.smartShuffle)
             .put("reshuffleEachRound", settings.reshuffleEachRound)
@@ -169,6 +170,7 @@ object BackupCodec {
         val settings = PlayerSettings(
             eqPreset = EqPreset.fromId(s.optString("eqPreset")),
             subBoost = s.optInt("subBoost"),
+            normalization = s.optBoolean("normalization"),
             crossfadeSeconds = s.optInt("crossfadeSeconds"),
             smartShuffle = s.optBoolean("smartShuffle", false),
             reshuffleEachRound = s.optBoolean("reshuffleEachRound", true),

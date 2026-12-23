@@ -114,6 +114,9 @@ class FeatureDialogs(
         })
         panel.addView(subLabel); panel.addView(subSeek)
 
+        val normalization = check(s("Hangerőkiegyenlítés", "Loudness normalization"), current.normalization)
+        panel.addView(normalization)
+
         panel.addView(text("DJ", 17f, true))
         val crossfadeLabel = text("", 15f)
         val crossfadeSeek = SeekBar(activity).apply { max = 12; progress = current.crossfadeSeconds }
@@ -169,6 +172,7 @@ class FeatureDialogs(
                 val settings = PlayerSettings(
                     eqPreset = preset,
                     subBoost = subSeek.progress,
+                    normalization = normalization.isChecked,
                     crossfadeSeconds = crossfadeSeek.progress,
                     smartShuffle = smartShuffle.isChecked,
                     reshuffleEachRound = reshuffle.isChecked,

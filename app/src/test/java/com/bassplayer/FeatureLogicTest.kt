@@ -100,7 +100,7 @@ class FeatureLogicTest {
     }
 
     @Test fun backupRoundTrip() {
-        val settings = PlayerSettings(EqPreset.PARTYBOX, 650, 6, true, true, 30)
+        val settings = PlayerSettings(EqPreset.PARTYBOX, 650, true, 6, true, true, 30)
         val text = BackupCodec.encode(
             setOf(1L, 2L), listOf(LocalPlaylist("Bass", listOf(1L))),
             mapOf(1L to PlayStats(3, 123L)), settings, mapOf("app_language" to "hu")
@@ -110,6 +110,25 @@ class FeatureLogicTest {
         assertEquals(settings, decoded.settings)
         assertEquals(3, decoded.history[1L]?.playCount)
         assertEquals("hu", decoded.preferences.optString("app_language"))
+    }
+
+    @Test fun loudnessGainIsPeakSafeAndReplayGainParses() {
+        assertEquals(8f, LoudnessMath.gainDb(-24f, -12f), 0.01f)
+        assertEquals(1f, LoudnessMath.gainDb(-24f, -2f), 0.01f)
+        assertEquals(-8f, LoudnessMath.gainDb(-6f, -1f), 0.01f)
+        assertEquals(-6.5f, LoudnessMath.parseReplayGainDb("replaygain_track_gain=-6.50 dB")!!, 0.01f)
+        assertEquals(null, LoudnessMath.parseReplayGainDb("no tag here"))
+    }
+
+    @Test fun loudnessMeterReportsAfterMeasurement() {
+        var measured: Pair<Long, Float>? = null
+        val meter = LoudnessMeter { id, gain -> measured = id to gain }
+        meter.start(7L)
+        val sampleRate = 8000
+        val quiet = FloatArray(sampleRate * 10) { 0.05f }
+        meter.pushSamples(quiet, quiet.size, sampleRate)
+        assertEquals(7L, measured?.first)
+        assertTrue((measured?.second ?: 0f) > 0f)
     }
 
     @Test fun bassHistoryTracksPeakAndDominant() {

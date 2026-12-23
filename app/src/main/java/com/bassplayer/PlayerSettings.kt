@@ -15,6 +15,7 @@ enum class EqPreset(val id: String, val bandsDb: FloatArray, val subBoost: Int) 
 data class PlayerSettings(
     val eqPreset: EqPreset = EqPreset.FLAT,
     val subBoost: Int = 0,
+    val normalization: Boolean = false,
     val crossfadeSeconds: Int = 0,
     val smartShuffle: Boolean = false,
     val reshuffleEachRound: Boolean = true,
@@ -28,6 +29,7 @@ class SettingsStore(private val prefs: SharedPreferences) {
         return PlayerSettings(
             eqPreset = preset,
             subBoost = prefs.getInt("sub_boost", preset.subBoost).coerceIn(0, 1000),
+            normalization = prefs.getBoolean("loudness_normalization", false),
             crossfadeSeconds = prefs.getInt("crossfade_seconds", 0).coerceIn(0, 12),
             smartShuffle = prefs.getBoolean("smart_shuffle", false),
             reshuffleEachRound = prefs.getBoolean("reshuffle_each_round", true),
@@ -38,6 +40,7 @@ class SettingsStore(private val prefs: SharedPreferences) {
         prefs.edit()
             .putString("eq_preset", settings.eqPreset.id)
             .putInt("sub_boost", settings.subBoost.coerceIn(0, 1000))
+            .putBoolean("loudness_normalization", settings.normalization)
             .putInt("crossfade_seconds", settings.crossfadeSeconds.coerceIn(0, 12))
             .putBoolean("smart_shuffle", settings.smartShuffle)
             .putBoolean("reshuffle_each_round", settings.reshuffleEachRound)
