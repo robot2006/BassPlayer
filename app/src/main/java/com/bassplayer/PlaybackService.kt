@@ -55,8 +55,7 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
         val order: List<Int> = emptyList(),
         val orderPosition: Int = -1,
         val settings: PlayerSettings = PlayerSettings(),
-        val sleepRemainingMs: Long = 0L,
-        val analysis: TrackAnalysis? = null
+        val sleepRemainingMs: Long = 0L
     )
 
     inner class LocalBinder : android.os.Binder() {
@@ -109,7 +108,6 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
     private val settingsStore by lazy { SettingsStore(prefs) }
     private val stateStore by lazy { PlaybackStateStore(prefs) }
     private val historyStore by lazy { PlayHistoryStore(prefs) }
-    private val analysisCache by lazy { AnalysisCache(prefs) }
     private val notificationHelper by lazy { PlaybackNotification(this) }
     private val effects = AudioEffectsController()
     private val isEnglish: Boolean
@@ -136,7 +134,6 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
     private var shuffleEnabled = false
     private var repeatMode = REPEAT_OFF
     private var settings = PlayerSettings()
-    private var currentAnalysis: TrackAnalysis? = null
     private var sleepEndsAt = 0L
     private var lastPersistAt = 0L
     private var lastHistorySongId = -1L
@@ -537,10 +534,9 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
         val oldSleep = settings.sleepTimerMinutes
         settings = newSettings
         settingsStore.save(newSettings)
-        effects.apply(settings, currentAnalysis?.normalizationGainDb() ?: 0f)
+        effects.apply(settings)
         applyVolume()
         if (newSettings.sleepTimerMinutes != oldSleep) setSleepTimer(newSettings.sleepTimerMinutes)
-        if (settings.normalization) currentSong?.let { analyzeForNormalization(it) }
         notifyState()
     }
 
@@ -572,8 +568,7 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
             order = order,
             orderPosition = orderPosition,
             settings = settings,
-            sleepRemainingMs = if (sleepEndsAt > 0) (sleepEndsAt - System.currentTimeMillis()).coerceAtLeast(0L) else 0L,
-            analysis = currentAnalysis
+            sleepRemainingMs = if (sleepEndsAt > 0) (sleepEndsAt - System.currentTimeMillis()).coerceAtLeast(0L) else 0L
         )
     }
 
@@ -583,7 +578,6 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
         prepared = false; playing = false; wantsPlay = autoplay
         durationMs = song.durationMs
         artBitmap = AlbumArtLoader.peek(song, 512)
-        currentAnalysis = analysisCache.get(song.id)
         ensureForeground(); updateMetadata(); notifyState(); startArtworkLoad(song)
         try {
             val exo = buildPlayer()
@@ -653,7 +647,6 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
         durationMs = song.durationMs
         artBitmap = AlbumArtLoader.peek(song, 512)
         prepared = player?.playbackState == Player.STATE_READY
-        currentAnalysis = analysisCache.get(song.id)
         if (recordHistory && lastHistorySongId != song.id) {
             lastHistorySongId = song.id
             historyStore.record(song.id)
@@ -662,32 +655,6 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
         updateMetadata(); updateSessionState(); ensureForeground(); notifyState()
         persistState(currentPosition())
         updateWidget()
-        analyzeForNormalization(song)
-        // Warm the next track analysis so normalization and smart lists are ready.
-        order.getOrNull(orderPosition + 1)?.let { nextIndex ->
-            queue.getOrNull(nextIndex)?.let { next ->
-                if (analysisCache.get(next.id) == null) TrackAnalyzer.analyzeAsync(this, next) { }
-            }
-        }
-    }
-
-    private fun analyzeForNormalization(song: Song) {
-        val cached = analysisCache.get(song.id)
-        if (cached != null) {
-            currentAnalysis = cached
-            effects.apply(settings, if (settings.normalization) cached.normalizationGainDb() else 0f)
-            applyVolume()
-            return
-        }
-        TrackAnalyzer.analyzeAsync(this, song) { analysis ->
-            mainHandler.post {
-                if (currentSong?.id == song.id && analysis != null) {
-                    currentAnalysis = analysis
-                    effects.apply(settings, if (settings.normalization) analysis.normalizationGainDb() else 0f)
-                    applyVolume(); notifyState()
-                }
-            }
-        }
     }
 
     private fun handleEnded() {
@@ -840,7 +807,7 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
         effects.release()
         playing = false; prepared = false; wantsPlay = false
         durationMs = 0L; queue = emptyList(); order = emptyList(); orderPosition = -1
-        artBitmap = null; currentAnalysis = null
+        artBitmap = null
         session?.isActive = false
         notifyState(); updateWidget()
         if (foregroundStarted) {
@@ -867,7 +834,7 @@ class PlaybackService : MediaBrowserServiceCompat(), AudioManager.OnAudioFocusCh
         val sessionId = try { player?.audioSessionId ?: 0 } catch (_: Exception) { 0 }
         if (sessionId != 0) {
             effects.attach(sessionId, settings)
-            effects.apply(settings, if (settings.normalization) currentAnalysis?.normalizationGainDb() ?: 0f else 0f)
+            effects.apply(settings)
         }
     }
 

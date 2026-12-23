@@ -7,9 +7,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.Mockito.mock
-import kotlin.math.PI
-import kotlin.math.exp
-import kotlin.math.sin
 import kotlin.random.Random
 
 class FeatureLogicTest {
@@ -32,10 +29,26 @@ class FeatureLogicTest {
 
     @Test fun reshuffleAvoidsImmediateRepeat() {
         val artists = listOf("A", "B", "C", "D")
-        repeat(30) { seed ->
-            val order = SmartShuffle.reshuffled(artists, previousLastIndex = 0, smart = true, random = Random(seed))
-            assertFalse(order.first() == 0)
+        repeat(200) { seed ->
+            for (smart in listOf(true, false)) {
+                val order = SmartShuffle.reshuffled(artists, previousLastIndex = 0, smart = smart, random = Random(seed))
+                assertEquals(artists.indices.toSet(), order.toSet())
+                assertFalse("seed $seed smart $smart order $order", order.first() == 0)
+            }
         }
+        // Two tracks must strictly alternate across rounds.
+        repeat(50) { seed ->
+            assertEquals(1, SmartShuffle.reshuffled(listOf("A", "B"), 0, smart = false, random = Random(seed)).first())
+            assertEquals(0, SmartShuffle.reshuffled(listOf("A", "B"), 1, smart = false, random = Random(seed)).first())
+        }
+    }
+
+    @Test fun shuffleDefaultsSmartOffReshuffleOn() {
+        assertFalse(PlayerSettings().smartShuffle)
+        assertTrue(PlayerSettings().reshuffleEachRound)
+        val fresh = SettingsStore(FakePreferences()).load()
+        assertFalse(fresh.smartShuffle)
+        assertTrue(fresh.reshuffleEachRound)
     }
 
     @Test fun queueMoveAndRemoveRespectCurrent() {
@@ -75,25 +88,19 @@ class FeatureLogicTest {
         assertEquals(listOf(2L), M3u.match(external, songs).map { it.id })
     }
 
-    @Test fun smartPlaylistsSelectByHistoryBassBpmAndGenre() {
+    @Test fun smartPlaylistsSelectByHistoryFavoritesAndGenre() {
         val songs = listOf(
             song(1, "One", "A", "Dubstep"), song(2, "Two", "B", "Techno"), song(3, "Three", "C", "Dubstep")
         )
         val history = mapOf(1L to PlayStats(2, 100), 2L to PlayStats(5, 50))
-        val analyses = mapOf(
-            1L to TrackAnalysis(1, bpm = 150f, bassIntensity = 0.9f),
-            2L to TrackAnalysis(2, bpm = 128f, bassIntensity = 0.4f),
-            3L to TrackAnalysis(3, bpm = 90f, bassIntensity = 0.8f)
-        )
-        assertEquals(listOf(1L, 2L), SmartPlaylists.select(songs, SmartPlaylistRule(SmartPlaylistKind.RECENT), emptySet(), history, analyses).map { it.id })
-        assertEquals(listOf(2L, 1L), SmartPlaylists.select(songs, SmartPlaylistRule(SmartPlaylistKind.MOST_PLAYED), emptySet(), history, analyses).map { it.id })
-        assertEquals(listOf(1L, 3L), SmartPlaylists.select(songs, SmartPlaylistRule(SmartPlaylistKind.BASS_HEAVY), emptySet(), history, analyses).map { it.id })
-        assertEquals(listOf(1L), SmartPlaylists.select(songs, SmartPlaylistRule(SmartPlaylistKind.FAST), emptySet(), history, analyses).map { it.id })
-        assertEquals(listOf(1L, 3L), SmartPlaylists.select(songs, SmartPlaylistRule(SmartPlaylistKind.GENRE, "Dubstep"), emptySet(), history, analyses).map { it.id })
+        assertEquals(listOf(1L, 2L), SmartPlaylists.select(songs, SmartPlaylistRule(SmartPlaylistKind.RECENT), emptySet(), history).map { it.id })
+        assertEquals(listOf(2L, 1L), SmartPlaylists.select(songs, SmartPlaylistRule(SmartPlaylistKind.MOST_PLAYED), emptySet(), history).map { it.id })
+        assertEquals(listOf(2L), SmartPlaylists.select(songs, SmartPlaylistRule(SmartPlaylistKind.FAVORITES), setOf(2L), history).map { it.id })
+        assertEquals(listOf(1L, 3L), SmartPlaylists.select(songs, SmartPlaylistRule(SmartPlaylistKind.GENRE, "Dubstep"), emptySet(), history).map { it.id })
     }
 
     @Test fun backupRoundTrip() {
-        val settings = PlayerSettings(EqPreset.PARTYBOX, 650, true, 6, true, true, 30)
+        val settings = PlayerSettings(EqPreset.PARTYBOX, 650, 6, true, true, 30)
         val text = BackupCodec.encode(
             setOf(1L, 2L), listOf(LocalPlaylist("Bass", listOf(1L))),
             mapOf(1L to PlayStats(3, 123L)), settings, mapOf("app_language" to "hu")
@@ -103,53 +110,6 @@ class FeatureLogicTest {
         assertEquals(settings, decoded.settings)
         assertEquals(3, decoded.history[1L]?.playCount)
         assertEquals("hu", decoded.preferences.optString("app_language"))
-    }
-
-    @Test fun normalizationGainIsPeakSafe() {
-        val quiet = TrackAnalysis(1, loudnessDb = -24f, peakDb = -12f)
-        assertEquals(8f, quiet.normalizationGainDb(), 0.01f)
-        val loudPeak = TrackAnalysis(2, loudnessDb = -24f, peakDb = -2f)
-        assertEquals(1f, loudPeak.normalizationGainDb(), 0.01f)
-        val loud = TrackAnalysis(3, loudnessDb = -6f, peakDb = -1f)
-        assertEquals(-8f, loud.normalizationGainDb(), 0.01f)
-    }
-
-    @Test fun bassIntensityAndLoudness() {
-        val sampleRate = 44100
-        val bass = FloatArray(sampleRate * 4) { i -> (0.8 * sin(2 * PI * 45 * i / sampleRate)).toFloat() }
-        val treble = FloatArray(sampleRate * 4) { i -> (0.8 * sin(2 * PI * 4000 * i / sampleRate)).toFloat() }
-        assertTrue(AudioMath.bassIntensity(bass, sampleRate) > AudioMath.bassIntensity(treble, sampleRate) + 0.3f)
-        assertTrue(AudioMath.rmsDb(bass) in -6f..-2f)
-    }
-
-    @Test fun bpmDetectionFindsKickPattern() {
-        val sampleRate = 44100
-        val bpm = 140.0
-        val samples = FloatArray(sampleRate * 24)
-        val beatSamples = (60.0 / bpm * sampleRate).toInt()
-        var beat = 0
-        while (beat * beatSamples < samples.size) {
-            val start = beat * beatSamples
-            for (i in 0 until sampleRate / 8) {
-                if (start + i >= samples.size) break
-                val envelope = exp(-i.toDouble() / (sampleRate * 0.035))
-                samples[start + i] += (0.9 * envelope * sin(2 * PI * 55 * i / sampleRate)).toFloat()
-            }
-            beat++
-        }
-        val detected = AudioMath.estimateBpm(samples, sampleRate)
-        assertTrue("detected $detected", detected in 132f..148f || detected in 66f..74f)
-    }
-
-    @Test fun keyDetectionFindsAMinor() {
-        val sampleRate = 44100
-        val frequencies = listOf(110.0, 130.81, 164.81, 220.0, 261.63, 329.63)
-        val samples = FloatArray(sampleRate * 8) { i ->
-            frequencies.sumOf { frequency -> 0.12 * sin(2 * PI * frequency * i / sampleRate) }.toFloat()
-        }
-        val (key, camelot) = AudioMath.estimateKey(samples, sampleRate)
-        assertTrue("key $key $camelot", key.startsWith("A ") || key.startsWith("C "))
-        assertTrue(camelot.isNotBlank())
     }
 
     @Test fun bassHistoryTracksPeakAndDominant() {

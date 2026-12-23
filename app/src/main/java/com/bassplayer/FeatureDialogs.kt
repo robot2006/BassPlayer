@@ -27,7 +27,6 @@ class FeatureDialogs(
     private val songs: () -> List<Song>,
     private val favorites: () -> Set<Long>,
     private val onPlaySongs: (List<Song>) -> Unit,
-    private val onAnalyzeLibrary: () -> Unit,
     private val onExportPlaylist: (LocalPlaylist) -> Unit,
     private val onImportPlaylist: () -> Unit,
     private val onExportBackup: () -> Unit,
@@ -115,9 +114,6 @@ class FeatureDialogs(
         })
         panel.addView(subLabel); panel.addView(subSeek)
 
-        val normalization = check(s("Hangerőkiegyenlítés", "Loudness normalization"), current.normalization)
-        panel.addView(normalization)
-
         panel.addView(text("DJ", 17f, true))
         val crossfadeLabel = text("", 15f)
         val crossfadeSeek = SeekBar(activity).apply { max = 12; progress = current.crossfadeSeconds }
@@ -156,10 +152,6 @@ class FeatureDialogs(
             }
         }
         panel.addView(sleepLabel)
-        panel.addView(actionButton(s("Könyvtár elemzése (BPM, hangnem, basszus)", "Analyze library (BPM, key, bass)")) {
-            onAnalyzeLibrary()
-            Toast.makeText(activity, s("Elemzés elindult a háttérben.", "Analysis started in the background."), Toast.LENGTH_LONG).show()
-        })
 
         panel.addView(text(s("Megjelenítés és metaadatok", "Display and metadata"), 17f, true))
         val meter = check(s("Szubfrekvencia-mérő", "Bass frequency meter"), showBassMeter)
@@ -177,7 +169,6 @@ class FeatureDialogs(
                 val settings = PlayerSettings(
                     eqPreset = preset,
                     subBoost = subSeek.progress,
-                    normalization = normalization.isChecked,
                     crossfadeSeconds = crossfadeSeek.progress,
                     smartShuffle = smartShuffle.isChecked,
                     reshuffleEachRound = reshuffle.isChecked,
@@ -336,10 +327,7 @@ class FeatureDialogs(
         val labels = mutableListOf(
             s("Legutóbb játszott", "Recently played"),
             s("Legtöbbet játszott", "Most played"),
-            s("Kedvencek", "Favorites"),
-            s("Basszusban erős", "Bass heavy"),
-            s("Gyors (140+ BPM)", "Fast (140+ BPM)"),
-            s("Lassú (40-110 BPM)", "Slow (40-110 BPM)")
+            s("Kedvencek", "Favorites")
         )
         genres.forEach { labels += s("Műfaj: $it", "Genre: $it") }
         showChoice(s("Okos lejátszási listák", "Smart playlists"), labels, -1) { index ->
@@ -347,20 +335,15 @@ class FeatureDialogs(
                 0 -> SmartPlaylistRule(SmartPlaylistKind.RECENT)
                 1 -> SmartPlaylistRule(SmartPlaylistKind.MOST_PLAYED)
                 2 -> SmartPlaylistRule(SmartPlaylistKind.FAVORITES)
-                3 -> SmartPlaylistRule(SmartPlaylistKind.BASS_HEAVY)
-                4 -> SmartPlaylistRule(SmartPlaylistKind.FAST)
-                5 -> SmartPlaylistRule(SmartPlaylistKind.SLOW)
-                else -> SmartPlaylistRule(SmartPlaylistKind.GENRE, genres[index - 6])
+                else -> SmartPlaylistRule(SmartPlaylistKind.GENRE, genres[index - 3])
             }
             val selected = SmartPlaylists.select(
-                allSongs, rule, favorites(), PlayHistoryStore(prefs).load(),
-                AnalysisCache(prefs).all(allSongs.map { it.id })
+                allSongs, rule, favorites(), PlayHistoryStore(prefs).load()
             )
             if (selected.isEmpty()) {
                 Toast.makeText(
                     activity,
-                    s("Ez a lista még üres. A BPM/basszus listákhoz elemezd a könyvtárat a beállításokban.",
-                        "This list is empty. Analyze the library in Settings for BPM/bass lists."),
+                    s("Ez a lista még üres.", "This list is empty."),
                     Toast.LENGTH_LONG
                 ).show()
             } else onPlaySongs(selected)

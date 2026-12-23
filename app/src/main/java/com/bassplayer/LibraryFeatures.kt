@@ -35,7 +35,7 @@ class PlayHistoryStore(private val prefs: SharedPreferences) {
     companion object { const val KEY = "play_history_v1" }
 }
 
-enum class SmartPlaylistKind { RECENT, MOST_PLAYED, FAVORITES, BASS_HEAVY, FAST, SLOW, GENRE }
+enum class SmartPlaylistKind { RECENT, MOST_PLAYED, FAVORITES, GENRE }
 data class SmartPlaylistRule(val kind: SmartPlaylistKind, val genre: String = "", val limit: Int = 100)
 
 object SmartPlaylists {
@@ -43,8 +43,7 @@ object SmartPlaylists {
         songs: List<Song>,
         rule: SmartPlaylistRule,
         favorites: Set<Long>,
-        history: Map<Long, PlayStats>,
-        analyses: Map<Long, TrackAnalysis>
+        history: Map<Long, PlayStats>
     ): List<Song> {
         val selected = when (rule.kind) {
             SmartPlaylistKind.RECENT -> songs.filter { (history[it.id]?.lastPlayedAt ?: 0L) > 0L }
@@ -53,12 +52,6 @@ object SmartPlaylists {
                 .sortedWith(compareByDescending<Song> { history[it.id]?.playCount ?: 0 }
                     .thenByDescending { history[it.id]?.lastPlayedAt ?: 0L })
             SmartPlaylistKind.FAVORITES -> songs.filter { it.id in favorites }
-            SmartPlaylistKind.BASS_HEAVY -> songs.filter { (analyses[it.id]?.bassIntensity ?: 0f) >= 0.55f }
-                .sortedByDescending { analyses[it.id]?.bassIntensity ?: 0f }
-            SmartPlaylistKind.FAST -> songs.filter { (analyses[it.id]?.bpm ?: 0f) >= 140f }
-                .sortedByDescending { analyses[it.id]?.bpm ?: 0f }
-            SmartPlaylistKind.SLOW -> songs.filter { val bpm = analyses[it.id]?.bpm ?: 0f; bpm in 40f..110f }
-                .sortedBy { analyses[it.id]?.bpm ?: Float.MAX_VALUE }
             SmartPlaylistKind.GENRE -> songs.filter { it.genre.equals(rule.genre, true) }
         }
         return selected.take(rule.limit.coerceAtLeast(1))
@@ -129,7 +122,6 @@ object BackupCodec {
         root.put("settings", JSONObject()
             .put("eqPreset", settings.eqPreset.id)
             .put("subBoost", settings.subBoost)
-            .put("normalization", settings.normalization)
             .put("crossfadeSeconds", settings.crossfadeSeconds)
             .put("smartShuffle", settings.smartShuffle)
             .put("reshuffleEachRound", settings.reshuffleEachRound)
@@ -177,9 +169,8 @@ object BackupCodec {
         val settings = PlayerSettings(
             eqPreset = EqPreset.fromId(s.optString("eqPreset")),
             subBoost = s.optInt("subBoost"),
-            normalization = s.optBoolean("normalization"),
             crossfadeSeconds = s.optInt("crossfadeSeconds"),
-            smartShuffle = s.optBoolean("smartShuffle", true),
+            smartShuffle = s.optBoolean("smartShuffle", false),
             reshuffleEachRound = s.optBoolean("reshuffleEachRound", true),
             sleepTimerMinutes = s.optInt("sleepTimerMinutes")
         )

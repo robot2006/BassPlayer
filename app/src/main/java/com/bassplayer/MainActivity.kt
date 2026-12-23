@@ -73,7 +73,7 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
     private lateinit var visualizerView: VisualizerView
     private lateinit var hzText: TextView
     private lateinit var noteText: TextView
-    private lateinit var analysisText: TextView
+    private lateinit var genreText: TextView
     private lateinit var bassHistoryText: TextView
     private lateinit var queueBtn: TextView
     private val bassHistory = BassHistory()
@@ -115,13 +115,6 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
             songs = { masterSongs.toList() },
             favorites = { favorites.toSet() },
             onPlaySongs = { selected -> if (selected.isNotEmpty()) binder?.playQueue(selected, 0) },
-            onAnalyzeLibrary = {
-                TrackAnalyzer.analyzeLibraryAsync(this, masterSongs.toList()) { done, total ->
-                    if (done == total) runOnUiThread {
-                        Toast.makeText(this, s("Könyvtár elemzése kész: $total szám.", "Library analysis complete: $total songs."), Toast.LENGTH_LONG).show()
-                    }
-                }
-            },
             onExportPlaylist = { playlist -> exportPlaylist(playlist) },
             onImportPlaylist = { importPlaylistLauncher.launch(arrayOf("audio/x-mpegurl", "application/vnd.apple.mpegurl", "text/plain", "*/*")) },
             onExportBackup = { exportBackupLauncher.launch("bassplayer-backup.json") },
@@ -432,7 +425,7 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
         visualizerView = findViewById(R.id.visualizerView)
         hzText = findViewById(R.id.hzText)
         noteText = findViewById(R.id.noteText)
-        analysisText = findViewById(R.id.analysisText)
+        genreText = findViewById(R.id.genreText)
         bassHistoryText = findViewById(R.id.bassHistoryText)
         queueBtn = findViewById(R.id.queueBtn)
         queueBtn.setOnClickListener { featureDialogs.showQueue() }
@@ -648,7 +641,7 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
 
     private fun exportBackup(uri: android.net.Uri) {
         try {
-            val extra = prefs.all.filterKeys { it !in setOf("favorite_ids", "user_playlists_v1", "play_history_v1") }
+            val extra = prefs.all.filterKeys { it !in setOf("favorite_ids", "user_playlists_v1", "play_history_v1", "loudness_normalization") && !it.startsWith("track_analysis") }
             val text = BackupCodec.encode(
                 favorites.toSet(), playlistStore.all(), PlayHistoryStore(prefs).load(),
                 SettingsStore(prefs).load(), extra
@@ -1077,14 +1070,7 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
         }
         nowTitle.text = song.title
         nowArtist.text = subtitle
-        analysisText.text = state.analysis?.let { analysis ->
-            buildList {
-                if (analysis.bpm > 0f) add(String.format(Locale.US, "%.0f BPM", analysis.bpm))
-                if (analysis.keyName.isNotBlank()) add(analysis.keyName + if (analysis.camelot.isNotBlank()) " (${analysis.camelot})" else "")
-                add(s("Basszus ${((analysis.bassIntensity * 100).toInt())}%", "Bass ${((analysis.bassIntensity * 100).toInt())}%"))
-                if (song.genre.isNotBlank()) add(song.genre)
-            }.joinToString(" · ")
-        } ?: s("Elemzés folyamatban…", "Analyzing track…")
+        genreText.text = song.genre
         bigTitle.text = song.title
         bigArtist.text = subtitle
         updateFavoriteUi(song)
@@ -1104,7 +1090,7 @@ class MainActivity : AppCompatActivity(), PlaybackService.Listener {
             hzText.text = "--.-- Hz"
             bassHistory.reset()
             bassHistoryText.text = ""
-            noteText.text = if (state.isPlaying) s("Elemzés...", "Analyzing...") else s("Megállítva", "Paused")
+            noteText.text = if (state.isPlaying) s("Mérés...", "Measuring...") else s("Megállítva", "Paused")
             visualizerView.reset()
             analyzer?.reset()
             adapter?.setSelectedId(song.id)
