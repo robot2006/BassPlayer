@@ -94,6 +94,7 @@ object LibraryRepository {
             MediaStore.Audio.Media.DATE_ADDED, MediaStore.Audio.Media.DISPLAY_NAME
         )
         val result = mutableListOf<Song>()
+        try {
         context.contentResolver.query(collection, projection, "${MediaStore.Audio.Media.DURATION} > 3000", null, null)?.use { cursor ->
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(0)
@@ -103,6 +104,9 @@ object LibraryRepository {
                     cursor.getLong(6), ContentUris.withAppendedId(collection, id),
                     artist, artist == "Ismeretlen előadó", cursor.getString(7) ?: "", true, "")
             }
+        }
+        } catch (_: Exception) {
+            return emptyList()
         }
         return result
     }
