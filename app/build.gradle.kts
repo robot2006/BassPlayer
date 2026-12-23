@@ -77,7 +77,7 @@ dependencies {
 // Temporary CI diagnostic: surface lint errors as workflow annotations.
 tasks.register("printLintReport") {
     doLast {
-        val report = layout.buildDirectory.file("reports/lint-results-debug.txt").get().asFile
+        val report = project.layout.buildDirectory.file("reports/lint-results-debug.txt").get().asFile
         if (report.exists()) {
             val errors = report.readLines().filter { it.contains("Error:") }
             val text = errors.joinToString("\n")
